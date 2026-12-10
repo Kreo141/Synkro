@@ -1,73 +1,307 @@
+import { useEffect, useState } from "react";
 import {
   SYNKRO_CONTRACT_VERSION,
   SYNKRO_DEFAULT_API_PORT,
   SYNKRO_DEFAULT_STREAM_PORT,
   SYNKRO_SBSP_PROTOCOL,
+  type FeatureCapabilitiesMap,
 } from "./contracts/v1.ts";
 import { CONSOLE_FEATURE_ID } from "./features/console/index.ts";
-import { DEVICES_FEATURE_ID } from "./features/devices/index.ts";
+import {
+  CapabilityBanner,
+  ConnectionBadge,
+  DEVICES_FEATURE_ID,
+  DeviceSwitcher,
+  PairingWizard,
+  useDevicesStore,
+} from "./features/devices/index.ts";
 import { FILES_FEATURE_ID } from "./features/files/index.ts";
 import { LOCATION_FEATURE_ID } from "./features/location/index.ts";
 import { NOTIFICATIONS_FEATURE_ID } from "./features/notifications/index.ts";
 import { SCREEN_CONTROLS_FEATURE_ID } from "./features/screen-controls/index.ts";
 import { SMS_FEATURE_ID } from "./features/sms/index.ts";
 import { TELEMETRY_FEATURE_ID } from "./features/telemetry/index.ts";
+import { getDesktopTransport, type HostDefaults } from "./lib/tauri.ts";
 
-const WORKSPACE_MODULES = [
-  { id: DEVICES_FEATURE_ID, label: "Devices & Pairing", task: "C-05" },
-  { id: SCREEN_CONTROLS_FEATURE_ID, label: "Native Screen Mirror", task: "C-08..C-10" },
-  { id: NOTIFICATIONS_FEATURE_ID, label: "Notifications", task: "C-11" },
-  { id: SMS_FEATURE_ID, label: "SMS Inbox", task: "C-13" },
-  { id: FILES_FEATURE_ID, label: "File Explorer", task: "C-16" },
-  { id: LOCATION_FEATURE_ID, label: "Location Map", task: "C-14" },
-  { id: CONSOLE_FEATURE_ID, label: "Remote Console", task: "C-17" },
-  { id: TELEMETRY_FEATURE_ID, label: "Battery & Connectivity", task: "C-12" },
-] as const;
+type ModuleNavItem = {
+  id: string;
+  label: string;
+  task: string;
+  capabilityKey?: keyof FeatureCapabilitiesMap;
+};
+
+const NAV_MODULES: readonly ModuleNavItem[] = [
+  { id: DEVICES_FEATURE_ID, label: "Overview & Capabilities", task: "C-05" },
+  {
+    id: SCREEN_CONTROLS_FEATURE_ID,
+    label: "Native Screen Mirror",
+    task: "C-08..C-10",
+    capabilityKey: "screen_stream",
+  },
+  {
+    id: NOTIFICATIONS_FEATURE_ID,
+    label: "Notifications",
+    task: "C-11",
+    capabilityKey: "notifications",
+  },
+  { id: SMS_FEATURE_ID, label: "SMS Inbox", task: "C-13", capabilityKey: "sms" },
+  {
+    id: FILES_FEATURE_ID,
+    label: "File Explorer",
+    task: "C-16",
+    capabilityKey: "files",
+  },
+  {
+    id: LOCATION_FEATURE_ID,
+    label: "Location Map",
+    task: "C-14",
+    capabilityKey: "location",
+  },
+  {
+    id: CONSOLE_FEATURE_ID,
+    label: "Remote Console",
+    task: "C-17",
+    capabilityKey: "commands",
+  },
+  {
+    id: TELEMETRY_FEATURE_ID,
+    label: "Battery & Connectivity",
+    task: "C-12",
+    capabilityKey: "battery",
+  },
+];
 
 export function App() {
+  const [activeModule, setActiveModule] = useState<string>(DEVICES_FEATURE_ID);
+  const [hostDefaults, setHostDefaults] = useState<HostDefaults>({
+    client_os: "linux",
+    client_name: "synkro-desktop",
+  });
+
+  const profiles = useDevicesStore((s) => s.profiles);
+  const selectedDeviceId = useDevicesStore((s) => s.selectedDeviceId);
+  const busyDeviceIds = useDevicesStore((s) => s.busyDeviceIds);
+  const deviceAlerts = useDevicesStore((s) => s.deviceAlerts);
+  const pairingOpen = useDevicesStore((s) => s.pairingOpen);
+  const pairingStage = useDevicesStore((s) => s.pairingStage);
+  const pairingError = useDevicesStore((s) => s.pairingError);
+  const lastHealthCheck = useDevicesStore((s) => s.lastHealthCheck);
+
+  const loadProfiles = useDevicesStore((s) => s.loadProfiles);
+  const selectDevice = useDevicesStore((s) => s.selectDevice);
+  const openPairingWizard = useDevicesStore((s) => s.openPairingWizard);
+  const closePairingWizard = useDevicesStore((s) => s.closePairingWizard);
+  const verifyDeviceHealth = useDevicesStore((s) => s.verifyDeviceHealth);
+  const pairDevice = useDevicesStore((s) => s.pairDevice);
+  const connectDevice = useDevicesStore((s) => s.connectDevice);
+  const disconnectDevice = useDevicesStore((s) => s.disconnectDevice);
+  const refreshDeviceSnapshot = useDevicesStore((s) => s.refreshDeviceSnapshot);
+  const revokeDevice = useDevicesStore((s) => s.revokeDevice);
+  const handleDeviceEvent = useDevicesStore((s) => s.handleDeviceEvent);
+  const dismissAlert = useDevicesStore((s) => s.dismissAlert);
+
+  useEffect(() => {
+    const transport = getDesktopTransport();
+    void loadProfiles();
+    void transport.getHostDefaults().then(setHostDefaults);
+
+    let unlisten: (() => void) | null = null;
+    void transport.listenDeviceEvents(handleDeviceEvent).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [loadProfiles, handleDeviceEvent]);
+
+  const activeDevice =
+    profiles.find((p) => p.device_id === selectedDeviceId) ?? null;
+  const activeAlerts = activeDevice
+    ? (deviceAlerts[activeDevice.device_id] ?? [])
+    : [];
+  const activeBusy = activeDevice
+    ? Boolean(busyDeviceIds[activeDevice.device_id])
+    : false;
+  const activeNavItem =
+    NAV_MODULES.find((m) => m.id === activeModule) ?? NAV_MODULES[0];
+
   return (
     <div className="min-h-screen bg-synkro-bg text-slate-100 flex flex-col">
-      <header className="border-b border-synkro-border bg-synkro-surface px-6 py-4 flex items-center justify-between">
+      <header className="border-b border-synkro-border bg-synkro-surface px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-semibold tracking-tight text-white">
+          <h1 className="text-base font-semibold tracking-tight text-white">
             Synkro Desktop
           </h1>
-          <p className="text-xs text-slate-400">
-            Contract baseline v{SYNKRO_CONTRACT_VERSION} · REST/WSS :{SYNKRO_DEFAULT_API_PORT} ·{" "}
-            {SYNKRO_SBSP_PROTOCOL.toUpperCase()} :{SYNKRO_DEFAULT_STREAM_PORT}
+          <p className="text-[11px] text-slate-400">
+            Contract v{SYNKRO_CONTRACT_VERSION} · REST/WSS :
+            {SYNKRO_DEFAULT_API_PORT} · {SYNKRO_SBSP_PROTOCOL.toUpperCase()} :
+            {SYNKRO_DEFAULT_STREAM_PORT}
           </p>
         </div>
-        <span className="inline-flex items-center rounded-full border border-sky-500/40 bg-sky-500/10 px-3 py-1 text-xs font-medium text-sky-300">
-          Milestone 1 Scaffold (C-01)
-        </span>
+
+        {activeDevice ? (
+          <ConnectionBadge
+            connectionState={activeDevice.connection_state}
+            rttMs={activeDevice.last_rtt_ms}
+            status={activeDevice.last_status}
+            capabilities={activeDevice.last_capabilities}
+          />
+        ) : (
+          <span className="inline-flex items-center rounded-full border border-synkro-border bg-synkro-bg px-3 py-1 text-xs text-slate-400">
+            No Device Selected
+          </span>
+        )}
       </header>
 
-      <main className="flex-1 p-6 max-w-5xl w-full mx-auto space-y-6">
-        <section className="rounded-xl border border-synkro-border bg-synkro-surface p-5">
-          <h2 className="text-sm font-medium text-slate-200">
-            Registered Feature Modules
-          </h2>
-          <p className="mt-1 text-xs text-slate-400">
-            Tauri v2 shell initialized. Live video decoding runs strictly in the
-            native Rust FFmpeg + wgpu viewport (zero WebKitGTK WebCodecs).
-          </p>
-          <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            {WORKSPACE_MODULES.map((mod) => (
-              <div
-                key={mod.id}
-                className="rounded-lg border border-synkro-border bg-synkro-bg/70 p-3"
-              >
-                <div className="text-sm font-medium text-slate-100">
-                  {mod.label}
+      <div className="flex-1 flex flex-col lg:flex-row">
+        <aside className="w-full lg:w-72 border-b lg:border-b-0 lg:border-r border-synkro-border bg-synkro-surface/70 p-4 space-y-6">
+          <DeviceSwitcher
+            profiles={profiles}
+            selectedDeviceId={selectedDeviceId}
+            busyDeviceIds={busyDeviceIds}
+            alerts={activeAlerts}
+            onSelectDevice={selectDevice}
+            onOpenPairing={openPairingWizard}
+            onConnect={(id) => void connectDevice(id)}
+            onDisconnect={(id) => void disconnectDevice(id)}
+            onRefreshSnapshot={(id) => void refreshDeviceSnapshot(id)}
+            onRevoke={(id) => void revokeDevice(id)}
+            onDismissAlert={(alertId) => {
+              if (activeDevice) dismissAlert(activeDevice.device_id, alertId);
+            }}
+          />
+
+          <nav className="space-y-1.5">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Modules
+            </h2>
+            <ul className="space-y-1">
+              {NAV_MODULES.map((mod) => {
+                const cap =
+                  mod.capabilityKey && activeDevice?.last_capabilities
+                    ? activeDevice.last_capabilities.features[mod.capabilityKey]
+                    : null;
+                const dotColor = !cap
+                  ? "bg-slate-600"
+                  : cap.status === "available" && !cap.degraded
+                    ? "bg-emerald-400"
+                    : cap.status === "available"
+                      ? "bg-amber-400"
+                      : "bg-rose-400";
+                const isSelected = activeModule === mod.id && !pairingOpen;
+
+                return (
+                  <li key={mod.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (pairingOpen) closePairingWizard();
+                        setActiveModule(mod.id);
+                      }}
+                      className={`w-full flex items-center justify-between rounded-lg px-3 py-2 text-xs transition ${
+                        isSelected
+                          ? "bg-sky-500/15 text-sky-200 font-medium"
+                          : "text-slate-300 hover:bg-synkro-bg/70"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className={`h-2 w-2 rounded-full ${dotColor}`} />
+                        {mod.label}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500">
+                        {mod.task}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </nav>
+        </aside>
+
+        <main className="flex-1 p-6 space-y-6 overflow-y-auto">
+          {pairingOpen || !activeDevice ? (
+            <div className="flex justify-center">
+              <PairingWizard
+                defaultClientName={hostDefaults.client_name}
+                defaultClientOs={hostDefaults.client_os}
+                stage={pairingStage}
+                error={pairingError}
+                lastHealthCheck={lastHealthCheck}
+                onVerifyHealth={verifyDeviceHealth}
+                onPair={pairDevice}
+                onCancel={activeDevice ? closePairingWizard : undefined}
+              />
+            </div>
+          ) : activeModule === DEVICES_FEATURE_ID ? (
+            <div className="space-y-5 max-w-6xl">
+              <section className="rounded-xl border border-synkro-border bg-synkro-surface p-5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-base font-semibold text-white">
+                    {activeDevice.device_name}
+                  </h2>
+                  <p className="mt-1 text-xs font-mono text-slate-400">
+                    {activeDevice.tailscale_host} · SPKI{" "}
+                    {activeDevice.spki_sha256_pin.slice(0, 24)}… · Seq{" "}
+                    {activeDevice.last_seen_seq ?? "—"}
+                  </p>
                 </div>
-                <div className="mt-1 text-xs text-slate-400">
-                  Module: <code>{mod.id}</code> · {mod.task}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      </main>
+                <button
+                  type="button"
+                  onClick={openPairingWizard}
+                  className="rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50"
+                >
+                  Pair Another Device
+                </button>
+              </section>
+
+              <CapabilityBanner
+                capabilities={activeDevice.last_capabilities}
+                refreshing={activeBusy}
+                onRefresh={() => void refreshDeviceSnapshot(activeDevice.device_id)}
+              />
+            </div>
+          ) : (
+            <section className="rounded-xl border border-synkro-border bg-synkro-surface p-6 max-w-3xl space-y-3">
+              <h2 className="text-base font-semibold text-white">
+                {activeNavItem?.label}
+              </h2>
+              <p className="text-xs text-slate-400">
+                Scheduled in Milestone task <code>{activeNavItem?.task}</code>.
+                Live device capability state is already wired from{" "}
+                <code>GET /api/v1/capabilities</code> and WebSocket{" "}
+                <code>capability.changed</code>.
+              </p>
+              {activeNavItem?.capabilityKey &&
+                activeDevice.last_capabilities && (
+                  <div className="rounded-lg border border-synkro-border bg-synkro-bg p-3.5 text-xs space-y-1.5">
+                    <div>
+                      <span className="text-slate-400">Current status: </span>
+                      <span className="font-mono text-sky-300">
+                        {
+                          activeDevice.last_capabilities.features[
+                            activeNavItem.capabilityKey
+                          ].status
+                        }
+                      </span>
+                    </div>
+                    {activeDevice.last_capabilities.features[
+                      activeNavItem.capabilityKey
+                    ].remediation && (
+                      <div className="text-amber-300">
+                        {
+                          activeDevice.last_capabilities.features[
+                            activeNavItem.capabilityKey
+                          ].remediation
+                        }
+                      </div>
+                    )}
+                  </div>
+                )}
+            </section>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

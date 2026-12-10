@@ -44,6 +44,33 @@ pub struct DesktopRuntimeInfo {
     pub native_video_enabled: bool,
 }
 
+/// Default desktop client identity suggested to the Pairing Wizard UI (Task C-05).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct HostDefaults {
+    pub client_os: ClientOs,
+    pub client_name: String,
+}
+
+#[must_use]
+pub fn host_defaults() -> HostDefaults {
+    let client_os = if cfg!(target_os = "windows") {
+        ClientOs::Windows
+    } else {
+        ClientOs::Linux
+    };
+    let client_name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "synkro-desktop".to_owned());
+
+    HostDefaults {
+        client_os,
+        client_name,
+    }
+}
+
 #[must_use]
 pub fn runtime_info() -> DesktopRuntimeInfo {
     DesktopRuntimeInfo {
@@ -264,6 +291,12 @@ fn get_desktop_runtime_info() -> DesktopRuntimeInfo {
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
+fn get_host_defaults() -> HostDefaults {
+    host_defaults()
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
 async fn list_device_profiles(
     state: tauri::State<'_, DesktopAppState>,
 ) -> Result<Vec<DeviceProfile>, String> {
@@ -397,6 +430,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_runtime_info,
+            get_host_defaults,
             list_device_profiles,
             get_device_auth_state,
             fetch_device_health,

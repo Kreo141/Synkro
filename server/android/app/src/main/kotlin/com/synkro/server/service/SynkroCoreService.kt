@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.synkro.server.MainActivity
 import com.synkro.server.core.events.contract.WsShutdownReason
+import com.synkro.server.core.privileges.CapabilityRegistry
+import com.synkro.server.core.privileges.ShizukuStateManager
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.ws.WsSessionRegistry
@@ -46,6 +48,12 @@ class SynkroCoreService : Service() {
     @Inject
     lateinit var preferences: SynkroPreferences
 
+    @Inject
+    lateinit var shizukuStateManager: ShizukuStateManager
+
+    @Inject
+    lateinit var capabilityRegistry: CapabilityRegistry
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var notificationObserverStarted = false
 
@@ -65,6 +73,8 @@ class SynkroCoreService : Service() {
         preferences.serverDesiredRunning = true
         promoteToForeground(connectedClients = wsSessionRegistry.activeSessionCount.value)
         ServerWatchdogWorker.enqueue(applicationContext)
+        shizukuStateManager.startMonitoring()
+        capabilityRegistry.startObserving(serviceScope)
 
         if (!notificationObserverStarted) {
             notificationObserverStarted = true
@@ -103,6 +113,7 @@ class SynkroCoreService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { shizukuStateManager.stopMonitoring() }
         runCatching { httpServer.stop() }
         serviceScope.cancel()
         super.onDestroy()

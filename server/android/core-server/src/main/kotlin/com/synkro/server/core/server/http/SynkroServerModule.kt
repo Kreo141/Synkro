@@ -58,6 +58,24 @@ data class SynkroServerDependencies(
     val challengeService: ChallengeService,
     val eventBus: SynkroEventBus,
     val wsSessionRegistry: WsSessionRegistry,
+    val deviceStatusProvider: DeviceStatusProvider = DeviceStatusProvider {
+        throw SynkroApiException(
+            httpStatus = HttpStatusCode.ServiceUnavailable,
+            code = ErrorCodes.INTERNAL_ERROR,
+            category = ErrorCategory.INTERNAL,
+            message = "Device status provider is not configured.",
+            retryable = true,
+        )
+    },
+    val capabilitiesProvider: CapabilitiesProvider = CapabilitiesProvider {
+        throw SynkroApiException(
+            httpStatus = HttpStatusCode.ServiceUnavailable,
+            code = ErrorCodes.INTERNAL_ERROR,
+            category = ErrorCategory.INTERNAL,
+            message = "Capabilities provider is not configured.",
+            retryable = true,
+        )
+    },
     val wsEndpointConfig: WsEndpointConfig = WsEndpointConfig(),
     val commandCancelHandler: CommandCancelHandler = CommandCancelHandler { _, _ -> },
     val additionalApiV1Routes: Route.() -> Unit = {},
@@ -230,6 +248,12 @@ fun Application.configureSynkroServer(deps: SynkroServerDependencies) {
                 pairingService = deps.pairingService,
                 tokenService = deps.tokenService,
                 challengeService = deps.challengeService,
+            )
+
+            configureDeviceRoutes(
+                tokenService = deps.tokenService,
+                deviceStatusProvider = deps.deviceStatusProvider,
+                capabilitiesProvider = deps.capabilitiesProvider,
             )
 
             deps.additionalApiV1Routes(this)

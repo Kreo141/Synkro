@@ -15,8 +15,20 @@ import com.synkro.server.core.server.auth.PairingService
 import com.synkro.server.core.server.auth.RefreshTokenFamilyRecord
 import com.synkro.server.core.server.auth.RefreshTokenRepository
 import com.synkro.server.core.server.auth.TokenService
+import com.synkro.server.core.server.contract.CapabilitiesSnapshot
+import com.synkro.server.core.server.contract.CapabilityEntry
+import com.synkro.server.core.server.contract.ContractConstants
+import com.synkro.server.core.server.contract.DeviceStatus
+import com.synkro.server.core.server.contract.DisplayMetrics
+import com.synkro.server.core.server.contract.FeatureCapabilities
+import com.synkro.server.core.server.contract.FeatureStatus
+import com.synkro.server.core.server.http.CapabilitiesProvider
+import com.synkro.server.core.server.http.DeviceStatusProvider
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.http.SynkroServerDependencies
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import java.time.format.DateTimeFormatter
 import com.synkro.server.core.server.tls.JvmEphemeralTlsProvider
 import com.synkro.server.core.server.ws.WsEndpointConfig
 import com.synkro.server.core.server.ws.WsSessionRegistry
@@ -187,6 +199,8 @@ fun createTestServerHarness(
     approvalTimeoutMs: Long = 60_000L,
     eventBufferCapacity: Int = 500,
     wsEndpointConfig: WsEndpointConfig = WsEndpointConfig(),
+    deviceStatusProvider: DeviceStatusProvider? = null,
+    capabilitiesProvider: CapabilitiesProvider? = null,
     additionalApiV1Routes: Route.() -> Unit = {},
 ): TestServerHarness {
     val tlsProvider = JvmEphemeralTlsProvider()
@@ -233,6 +247,63 @@ fun createTestServerHarness(
         clock = clock,
     )
 
+    val defaultDeviceStatusProvider = deviceStatusProvider ?: DeviceStatusProvider {
+        DeviceStatus(
+            deviceId = config.deviceId,
+            deviceName = config.deviceName,
+            manufacturer = "Google",
+            model = "Pixel 9 Pro Test",
+            androidRelease = "15",
+            apiLevel = 35,
+            display = DisplayMetrics(
+                widthPx = 1080,
+                heightPx = 2400,
+                densityDpi = 420,
+                refreshRateHz = 120.0,
+                rotationDeg = 0,
+            ),
+            uptimeSeconds = 3600L,
+            serverVersion = config.serverVersion,
+            contractVersion = ContractConstants.CONTRACT_VERSION,
+            timestamp = DateTimeFormatter.ISO_INSTANT.format(clock.instant()),
+        )
+    }
+
+    val defaultCapabilitiesProvider = capabilitiesProvider ?: CapabilitiesProvider {
+        val availableEntry = CapabilityEntry(
+            status = FeatureStatus.AVAILABLE,
+            degraded = false,
+            details = buildJsonObject { put("ready", true) },
+            remediation = null,
+        )
+        CapabilitiesSnapshot(
+            updatedAt = DateTimeFormatter.ISO_INSTANT.format(clock.instant()),
+            shizukuActive = true,
+            shizukuAuthorized = true,
+            features = FeatureCapabilities(
+                screenStream = availableEntry,
+                screenInput = availableEntry,
+                notifications = availableEntry,
+                sms = CapabilityEntry(
+                    status = FeatureStatus.AVAILABLE,
+                    degraded = true,
+                    details = buildJsonObject {
+                        put("can_read", true)
+                        put("can_send", true)
+                        put("can_delete", false)
+                        put("can_mark_read", false)
+                    },
+                    remediation = "Deleting or marking SMS read requires the Default SMS App role.",
+                ),
+                commands = availableEntry,
+                location = availableEntry,
+                files = availableEntry,
+                connectivity = availableEntry,
+                battery = availableEntry,
+            ),
+        )
+    }
+
     val dependencies = SynkroServerDependencies(
         config = config,
         pairingService = pairingService,
@@ -240,6 +311,8 @@ fun createTestServerHarness(
         challengeService = challengeService,
         eventBus = eventBus,
         wsSessionRegistry = wsSessionRegistry,
+        deviceStatusProvider = defaultDeviceStatusProvider,
+        capabilitiesProvider = defaultCapabilitiesProvider,
         wsEndpointConfig = wsEndpointConfig,
         additionalApiV1Routes = additionalApiV1Routes,
     )

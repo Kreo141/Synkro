@@ -2,108 +2,81 @@
 
 - **Contract Baseline:** `contracts-v1.0.0` (strictly read-only under `shared/`)
 - **SDK Targets:** `minSdk = 29` (Android 10), `targetSdk = 35` (Android 15), `compileSdk = 35`, JVM Target 17
-- **Toolchain Target:** Gradle `8.11.1`, AGP `8.7.3`, Kotlin `2.0.21`, KSP `2.0.21-1.0.28`, Ktor `3.0.3` (CIO), `kotlinx.serialization` `1.7.3`, BouncyCastle `1.79` (`bcprov-jdk18on`, test `bcpkix-jdk18on`), Hilt `2.52`, Room `2.6.1`, WorkManager `2.10.0`, Shizuku API `13.1.5`, JUnit 5 (`5.11.3`) + JUnit 4 (`4.13.2`)
+- **Toolchain Target:** Gradle `8.11.1`, AGP `8.7.3`, Kotlin `2.0.21`, KSP `2.0.21-1.0.28`, Ktor `3.0.3` (CIO), `kotlinx.serialization` `1.7.3`, BouncyCastle `1.79`, Hilt `2.52`, Room `2.6.1`, WorkManager `2.10.0`, Shizuku API `13.1.5`, ZXing Core `3.5.3`, JUnit 5 (`5.11.3`) + JUnit 4 (`4.13.2`)
 
 ---
 
-## Task Progress
+## Task Progress (Milestone 1)
 
 | Task | Scope | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **S-01** | Scaffold Gradle multi-module Android project (SDK 29–35) + canonical `contracts-v1.0.0` DTOs & fixture unit tests | **Authored Offline (Pending Online Gradle/SDK Build Verification)** | 12 Gradle modules, version catalog, manifests, canonical DTOs (`common`, `device`, `websocket-envelope`), and JUnit 5 golden fixture tests. |
-| **S-02** | Android Keystore TLS 1.3 cert manager & SPKI fingerprint generator | **Authored Offline (Pending Online Gradle/SDK Build Verification)** | `TlsCertificateProvider`, `SpkiFingerprint`, strict TLS 1.3 `Tls13Config` (`:core-server`), `AndroidKeystoreTlsProvider` (`:app`), `JvmEphemeralTlsProvider` + `Tls13AndSpkiTest` (TLS 1.3 accept / TLS 1.2 rejection). |
-| **S-03** | Embedded Ktor CIO server, error middleware & `/api/v1/health` | **Authored Offline (Pending Online Gradle/SDK Build Verification)** | `SynkroApiException`, `configureSynkroServer(...)` with `X-Request-Id` / `X-Synkro-Server-Version` / `X-Synkro-Contract-Version`, `426 INVALID_PROTOCOL_VERSION`, `StatusPages` -> `ErrorEnvelope` (no stack traces), `GET /api/v1/health`, `SynkroHttpServer` (TLS 1.3 listener fronting loopback Ktor CIO), and `SynkroHealthAndMiddlewareTest`. |
-| **S-04** | Pairing, Ed25519 challenge-response, rotating refresh tokens & Room audit store | **Authored Offline (Pending Online Gradle/SDK Build Verification)** | Pure-JVM `PairingService`, `TokenService` (ES256 JWT + SHA-256 refresh rotation + reuse family revocation), `ChallengeService` (32-byte nonce + BouncyCastle Ed25519 verify), `SynkroBearerAuth`, self-revoking `POST /api/v1/auth/revoke` (no body -> `204`), `AuditLogRedactor`, Room DB/DAOs/Repositories (`SynkroDatabase`) + `AndroidKeystoreJwtKeyProvider` + Hilt `ServerModule` in `:app`, and `AuthRoutesAndServicesTest`. |
-| **S-05** | WebSocket `/ws/v1/events` bus, 500-event ring buffer & `SynkroCoreService` (`specialUse`) | **Authored Offline (Pending Online Gradle/SDK Build Verification)** | `InMemorySynkroEventBus` (monotonic `seq`, 500-event ring buffer, topic-filtered `replayFrom`) + `InMemorySynkroEventBusTest` in `:core-events`; `WsSessionRegistry`, `/ws/v1/events` route (no query tokens, 5s auth timeout `4001`, `auth.ok` + replay / `sync.required`, in-place JWT refresh, `ping`/`pong`, `subscribe`, `ack`, `command.cancel`, `4002` heartbeat watchdog, `4008` slow-consumer guard, `4003` live revocation, `ErrorBody` directly in `payload`, `server.shutting_down` + `4005`) + `WsEventsRouteTest` in `:core-server`; full `SynkroCoreService` (`specialUse`), `SynkroBootReceiver` (opt-in), `ServerWatchdogWorker` (15m watchdog + 30d audit prune), and `AppWiringUnitTest` in `:app`. |
-| **S-06** | `CapabilityRegistry`, Shizuku binder manager & Android companion setup UI | Not Started | Next checkpoint |
+| **S-01** | Scaffold Gradle multi-module Android project (SDK 29–35) + canonical `contracts-v1.0.0` DTOs & fixture unit tests | **CI Passed (`c600bb2`)** | 12 Gradle modules, version catalog, manifests, canonical DTOs (`common`, `device`, `websocket-envelope`), JUnit 5 golden fixture tests. |
+| **S-02** | Android Keystore TLS 1.3 cert manager & SPKI fingerprint generator | **CI Passed (`c600bb2`)** | `TlsCertificateProvider`, `SpkiFingerprint`, strict TLS 1.3 `Tls13Config` (`:core-server`), `AndroidKeystoreTlsProvider` (`:app`), `Tls13AndSpkiTest` (TLS 1.3 accept / TLS 1.2 reject). |
+| **S-03** | Embedded Ktor CIO server, error middleware & `/api/v1/health` | **CI Passed (`c600bb2`)** | `SynkroApiException`, `configureSynkroServer(...)`, standard headers, `426 INVALID_PROTOCOL_VERSION`, `StatusPages` -> `ErrorEnvelope`, `GET /api/v1/health`, `SynkroHttpServer`. |
+| **S-04** | Pairing, Ed25519 challenge-response, rotating refresh tokens & Room audit store | **CI Passed (`c600bb2`)** | `PairingService`, `TokenService`, `ChallengeService`, `SynkroBearerAuth`, bodyless self-revoking `POST /api/v1/auth/revoke`, `AuditLogRedactor`, Room DB/DAOs/Repositories, `AndroidKeystoreJwtKeyProvider`, Hilt wiring. |
+| **S-05** | WebSocket `/ws/v1/events` bus, 500-event ring buffer & `SynkroCoreService` (`specialUse`) | **CI Passed (`c600bb2`)** | `InMemorySynkroEventBus`, `WsSessionRegistry`, `/ws/v1/events` route (`4001`/`4002`/`4003`/`4004`/`4005`/`4008`), `SynkroCoreService` (`specialUse`), `SynkroBootReceiver`, `ServerWatchdogWorker`. |
+| **S-06** | `CapabilityRegistry`, Shizuku binder manager & Android companion setup UI | **Authored Offline (Pending Checkpoint 3 CI Verification)** | `:core-privileges` (`ShizukuStateManager`, `OwnerMasterSwitches`, `PermissionProbe`, `DefaultCapabilityRegistry` + live `capability.changed`, `AndroidDeviceStatusProvider`); `:core-server` Bearer-protected `GET /api/v1/device/status` & `GET /api/v1/capabilities`; `:app` Hilt wiring, `SynkroCoreService` capability observation, canonical cross-app `synkro://pair` QR URI + ZXing bitmap, Compose M3 Companion UI (Dashboard/Kill Switch, QR Pairing + Approval Dialog, Clients/Revocation + Audit Log, Android 13–15 Restricted Settings Wizard), and unit tests. |
 
 ---
 
-## Files Added / Updated in Synchronization Checkpoint 2 (S-02..S-05)
-
-### `:core-events`
-- Updated `core-events/src/main/kotlin/com/synkro/server/core/events/EventBus.kt` (`replayFrom` with topic filtering)
-- Added `core-events/src/main/kotlin/com/synkro/server/core/events/InMemorySynkroEventBus.kt`
-- Added `core-events/src/test/kotlin/com/synkro/server/core/events/InMemorySynkroEventBusTest.kt`
+## Synchronization Checkpoint 3 (Task S-06) — Files Created & Modified
 
 ### `:core-server`
-- Updated `gradle/libs.versions.toml` & `core-server/build.gradle.kts` (added `bouncycastle-bcprov`, test `bouncycastle-bcpkix`, test `ktor-client-websockets`)
-- Updated `core-server/src/main/kotlin/com/synkro/server/core/server/contract/ContractConstants.kt` (`HEADER_SERVER_VERSION`, `HEADER_CLIENT_VERSION`)
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/tls/TlsCertificateProvider.kt` (`TlsCertificateProvider`, `SpkiFingerprint`, `Tls13Config`)
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/SynkroApiException.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/AuthRoutes.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/SynkroServerModule.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/SynkroHttpServer.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/AuthModelsAndRepositories.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/AuthCrypto.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/TokenService.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/PairingService.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/ChallengeService.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/auth/BearerAuth.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/ws/WsSessionRegistry.kt`
-- Added `core-server/src/main/kotlin/com/synkro/server/core/server/ws/WsEventsRoute.kt`
-- Added test suites:
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/TestFakes.kt`
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/tls/JvmEphemeralTlsProvider.kt`
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/tls/Tls13AndSpkiTest.kt`
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/http/SynkroHealthAndMiddlewareTest.kt`
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/auth/AuthRoutesAndServicesTest.kt`
-  - `core-server/src/test/kotlin/com/synkro/server/core/server/ws/WsEventsRouteTest.kt`
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/DeviceRoutes.kt` (`DeviceStatusProvider`, `CapabilitiesProvider`, Bearer-protected `GET /api/v1/device/status` & `GET /api/v1/capabilities`)
+- Updated `core-server/src/main/kotlin/com/synkro/server/core/server/http/SynkroServerModule.kt` (wired `deviceStatusProvider`, `capabilitiesProvider`, and `configureDeviceRoutes`)
+- Updated `core-server/src/test/kotlin/com/synkro/server/core/server/TestFakes.kt` (added default device/capabilities test providers)
+- Added `core-server/src/test/kotlin/com/synkro/server/core/server/http/DeviceRoutesTest.kt` (JUnit 5 tests for auth enforcement, schema invariants, headers, and revocation)
 
-### `:app`
-- Updated `app/build.gradle.kts` (added `META-INF/versions/9/OSGI-INF/MANIFEST.MF` packaging exclude for BouncyCastle)
-- Added `app/src/main/kotlin/com/synkro/server/tls/AndroidKeystoreTlsProvider.kt`
-- Added `app/src/main/kotlin/com/synkro/server/tls/AndroidKeystoreJwtKeyProvider.kt`
-- Added `app/src/main/kotlin/com/synkro/server/data/db/SynkroEntities.kt`
-- Added `app/src/main/kotlin/com/synkro/server/data/db/SynkroDaos.kt`
-- Added `app/src/main/kotlin/com/synkro/server/data/db/SynkroDatabase.kt`
-- Added `app/src/main/kotlin/com/synkro/server/data/db/RoomAuthRepositories.kt`
-- Added `app/src/main/kotlin/com/synkro/server/data/prefs/SynkroPreferences.kt` (`SynkroPreferences`, `PairingApprovalCoordinator`)
-- Added `app/src/main/kotlin/com/synkro/server/di/ServerModule.kt` (`ServerBindingsModule`, `ServerProvidesModule`)
-- Added `app/src/main/kotlin/com/synkro/server/worker/ServerWatchdogWorker.kt`
-- Updated `app/src/main/kotlin/com/synkro/server/service/SynkroCoreService.kt` (full `specialUse` FGS + live client count + Kill Switch)
-- Updated `app/src/main/kotlin/com/synkro/server/receiver/SynkroBootReceiver.kt` (opt-in boot start + WorkManager enqueue)
-- Added `app/src/test/kotlin/com/synkro/server/AppWiringUnitTest.kt`
+### `:core-privileges`
+- Added `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/ShizukuStateManager.kt` (`ShizukuState`, `ShizukuStateManager`, `AndroidShizukuStateManager` using Shizuku API 13.1.5 sticky/dead/permission listeners)
+- Added `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/OwnerMasterSwitches.kt` (`OwnerSwitchesSnapshot` with all 12 switches from `docs/SECURITY.md` §4.1, `SharedPrefsOwnerMasterSwitchesStore`, `InMemoryOwnerMasterSwitchesStore`)
+- Added `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/PermissionProbe.kt` (`PermissionSnapshot`, `PermissionProbe`, `AndroidPermissionProbe` covering API 29–35 runtime/special permissions + Restricted Settings hints)
+- Updated `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/CapabilityRegistry.kt` (`CapabilityRegistry` + `DefaultCapabilityRegistry` producing all 9 canonical `CapabilitiesSnapshot` entries and semantically deduplicated live `capability.changed` WS events)
+- Added `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/AndroidDeviceStatusProvider.kt` (`DisplayRotationMapper`, `AndroidDeviceStatusProvider` producing canonical `DeviceStatus`)
+- Added `core-privileges/src/test/kotlin/com/synkro/server/core/privileges/CapabilityRegistryTest.kt` (JUnit 4 unit tests covering Shizuku bind/dead transitions, owner switch toggles, deduplication, Android 13–15 Restricted Settings hints, and rotation degree invariants)
+
+### `:app` & Build Catalog
+- Updated `gradle/libs.versions.toml` & `app/build.gradle.kts` (added `zxing-core` 3.5.3, `androidx-lifecycle-runtime-compose`, `androidx-lifecycle-viewmodel-ktx`)
+- Added `app/src/main/kotlin/com/synkro/server/ui/pairing/QrPairingUri.kt` (cross-app QR URI builder/parser matching Desktop Client C-05)
+- Added `app/src/main/kotlin/com/synkro/server/ui/pairing/QrCodeBitmapGenerator.kt` (ZXing QR bitmap generator)
+- Added `app/src/main/kotlin/com/synkro/server/ui/LocalHostAddressProvider.kt` (Tailscale `100.64.0.0/10` -> LAN IPv4 host resolver + `ServerControlActions`)
+- Added `app/src/main/kotlin/com/synkro/server/ui/CompanionViewModel.kt` (`@HiltViewModel` managing server controls, Kill Switch, Shizuku, capabilities, owner switches, 5m QR pairing countdown, incoming approval dialog, paired client revocation, and redacted audit logs)
+- Added `app/src/main/kotlin/com/synkro/server/ui/SynkroCompanionApp.kt` (Material 3 Compose UI: Dashboard/Kill Switch, Pairing/QR + Approval Dialog, Clients/Audit Log, Android 13–15 Restricted Settings Wizard with system Settings deep-links)
+- Updated `app/src/main/kotlin/com/synkro/server/MainActivity.kt` (hosts `SynkroCompanionApp` with `CompanionViewModel`)
+- Updated `app/src/main/kotlin/com/synkro/server/di/ServerModule.kt` (Hilt bindings/providers for `:core-privileges`, `DeviceStatusProvider`, `CapabilitiesProvider`, `HostAddressProvider`, `ServerControlActions`)
+- Updated `app/src/main/kotlin/com/synkro/server/service/SynkroCoreService.kt` (starts/stops `ShizukuStateManager` and `CapabilityRegistry.startObserving(serviceScope)`)
+- Added `app/src/test/kotlin/com/synkro/server/ui/pairing/QrPairingUriTest.kt`
+- Added `app/src/test/kotlin/com/synkro/server/ui/CompanionViewModelTest.kt`
+
+---
+
+## Cross-App QR Pairing URI Format (Desktop C-05 Parity)
+
+```text
+synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&spki=<url-encoded-sha256:base64url>&name=<url-encoded-device-name>
+```
 
 ---
 
 ## Build & Verification Results (Honest Log)
 
-### 1. Static Verification Executed Successfully in This Environment
-- **Kotlin Nested Block-Comment Scan:** Scanned all 54 `.kt` files with a strict lexical block-comment state machine — **0 nested `/*` or unclosed block comments**.
-- **XML & Android 15 FGS Attribute Check:** Parsed all 12 Android XML files via `xml.etree.ElementTree` — **12/12 valid, 0 forbidden `dataSync` attributes**.
-- **TOML Version Catalog & Gradle Alias Audit:** Parsed `gradle/libs.versions.toml` (25 versions, 44 libraries, 1 bundle, 8 plugins) and verified every `libs.*` alias across all 13 `*.gradle.kts` files — **0 unresolved aliases**.
-- **Kotlin Syntax, Package-Path & Internal Import Audit:** Audited all **54 Kotlin source & test files** across `server/android/` — **all package declarations match file paths, all braces/parentheses balanced, 0 unresolved `com.synkro.server.*` internal imports, and all external import namespaces correspond to declared Gradle dependencies**.
-- **Directory Boundary Audit:** Confirmed via `git diff --name-only` that this agent modified only files inside `server/android/`.
+### 1. CI Verification History
+- **Checkpoint 2 (`c600bb2`):** GitHub Actions `Android Server CI` passed **100% green** across both `jvm-contract-tests` (`:core-events`, `:core-server`) and `android-build-and-tests` (`:app`, `:core-privileges`, `:feature-*`, `assembleDebug`).
 
-### 2. GitHub Actions CI Fix Log (`Android Server CI`)
-- **2026-12-10 (`:core-server:compileKotlin` fix & proactive audit):**
-  - `:core-events` compiled cleanly on CI; `:core-server` failed due to Kotlin's nested block-comment rule (`/*` inside KDoc `/api/v1/auth/*`).
-  - Fixed `AuthRoutes.kt:21` and `SynkroServerModule.kt:132` KDoc comments (`/api/v1/auth/...`).
-  - Proactive audit also caught and fixed:
-    - `BearerAuth.kt`: added missing `import io.ktor.server.application.install` (verified `override suspend fun evaluate` matches Ktor 3.0+ `KTOR-7084`).
-    - `WsEventsRoute.kt`: sent in-place auth refresh error frame directly via `sendErrorFrame(...)` before `close(...)` so the frame flushes ahead of `Frame.Close`.
-    - `WsEventsRouteTest.kt`: launched `wsSessionRegistry.shutdownAll(...)` concurrently while receiving `server.shutting_down` and awaiting `closeReason`.
-    - `Tls13AndSpkiTest.kt`: widened TLS 1.2 handshake rejection assertion to `IOException` (covering `SSLHandshakeException`, `SSLException`, and `EOFException` across OpenJDK 17/21 builds).
+### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
+- **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.
+- **Package-Path & Internal Import Check:** All **68 `.kt` files** match directory structure with **0 unresolved `com.synkro.server.*` internal imports**.
+- **XML & Android 15 FGS Check:** **12/12 XML files valid**, **0 forbidden `dataSync` attributes**.
+- **TOML & Gradle Alias Audit:** `libs.versions.toml` (26 versions, 47 libraries, 1 bundle, 8 plugins) verified against all 13 `*.gradle.kts` files — **0 unresolved aliases**.
+- **Hilt DI Graph Audit:** Every constructor/field injection in `CompanionViewModel`, `SynkroCoreService`, `ServerWatchdogWorker`, and `SynkroServerDependencies` verified to have a matching `@Binds` / `@Provides` / `@Inject` binding in `SingletonComponent`.
+- **Boundary Audit:** Zero files modified outside `server/android/`.
 
-### 3. Gradle Compilation / Runtime Test Blockers (Local Sandbox Only)
-1. **No `gradle` CLI or `gradle-wrapper.jar` in sandbox** (`gradle: command not found`, `./gradlew: No such file or directory`). Bootstrap on a Gradle-equipped host with:
-   ```bash
-   cd server/android && gradle wrapper --gradle-version 8.11.1
-   ```
-2. **No Android SDK installed (`ANDROID_HOME` / `ANDROID_SDK_ROOT` unset)** — required for `:app` compilation (`compileSdk = 35`).
-3. **Offline sandbox** prevents resolving Google Maven and Maven Central artifacts (`Ktor 3.0.3`, `BouncyCastle 1.79`, `Hilt 2.52`, `Room 2.6.1`, `JUnit 5`).
-4. Once on a networked CI/dev host, execute:
-   ```bash
-   cd server/android
-   ./gradlew :core-events:testDebugUnitTest :core-server:testDebugUnitTest :app:testDebugUnitTest assembleDebug
-   ```
+### 3. Local Sandbox Build Blockers (Unchanged)
+- No local `gradle` binary / Android SDK / online Maven cache in this sandbox; full compilation and unit test execution for S-06 (`:core-server:testDebugUnitTest`, `:core-privileges:testDebugUnitTest`, `:app:testDebugUnitTest`, `assembleDebug`) will execute on GitHub Actions `Android Server CI`.
 
 ---
 
-## Architectural Notes, Deviations & Contract Change Requests (CCRs)
+## Deviations & Contract Change Requests (CCRs)
 
-- **Ktor CIO + Strict TLS 1.3 (`SynkroHttpServer`):** Ktor 3.0.x's lightweight `CIO` engine does not support JSSE `sslConnector` directly. `SynkroHttpServer` fronts loopback-bound Ktor CIO (`127.0.0.1:<ephemeral>`) with a strict JSSE/Conscrypt TLS 1.3-only `SSLServerSocket` (`Tls13Config.createServerSocket`) on `bindHost:8443`. This preserves Ktor CIO's minimal Android DEX/RAM footprint, works directly with non-exportable Android Keystore hardware private keys via `KeyManagerFactory`, and enforces TLS 1.3-only handshakes identically on JVM and Android API 29–35.
-- **Ed25519 Verification on Android API 29–32:** Uses BouncyCastle (`org.bouncycastle:bcprov-jdk18on:1.79`) `Ed25519Signer` so signature verification works uniformly on Android 10–12 (where platform Conscrypt lacks JCA `Ed25519`) as well as Android 13–15 and JVM 17+. `Ed25519Verifier` accepts both canonical 32-byte raw base64url keys and 44-byte X.509 SPKI DER keys.
 - **Deviations:** None against `contracts-v1.0.0`.
 - **Contract Change Requests (CCRs):** None.

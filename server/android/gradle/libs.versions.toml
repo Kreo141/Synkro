@@ -30,8 +30,9 @@ room = "2.6.1"
 hilt = "2.52"
 hiltAndroidx = "1.2.0"
 
-# Privileges (Shizuku)
+# Privileges (Shizuku) & QR Generation
 shizuku = "13.1.5"
+zxing = "3.5.3"
 
 # Testing
 junit5 = "5.11.3"
@@ -66,6 +67,8 @@ bouncycastle-bcpkix = { group = "org.bouncycastle", name = "bcpkix-jdk18on", ver
 # AndroidX Core & Lifecycle
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycle" }
+androidx-lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
+androidx-lifecycle-viewmodel-ktx = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
 androidx-activity-compose = { group = "androidx.activity", name = "activity-compose", version.ref = "activityCompose" }
 
 # Jetpack Compose (Material 3)
@@ -88,9 +91,10 @@ hilt-compiler = { group = "com.google.dagger", name = "hilt-android-compiler", v
 androidx-hilt-work = { group = "androidx.hilt", name = "hilt-work", version.ref = "hiltAndroidx" }
 androidx-hilt-compiler = { group = "androidx.hilt", name = "hilt-compiler", version.ref = "hiltAndroidx" }
 
-# Shizuku API 13.1.5
+# Shizuku API 13.1.5 & ZXing QR
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
+zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 
 # Testing (JUnit 5 + JUnit 4 + MockK)
 junit5-bom = { group = "org.junit", name = "junit-bom", version.ref = "junit5" }

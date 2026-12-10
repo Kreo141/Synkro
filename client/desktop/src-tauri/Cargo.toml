@@ -11,6 +11,11 @@ rust-version = "1.80"
 name = "synkro_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[[example]]
+name = "mirror_spike"
+path = "examples/mirror_spike.rs"
+required-features = ["native-video"]
+
 [features]
 # Default enables the Tauri v2 desktop shell.
 # Run `cargo test --no-default-features` in headless CI without WebKitGTK/FFmpeg

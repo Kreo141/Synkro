@@ -6,6 +6,15 @@ import androidx.room.Room
 import com.synkro.server.BuildConfig
 import com.synkro.server.core.events.InMemorySynkroEventBus
 import com.synkro.server.core.events.SynkroEventBus
+import com.synkro.server.core.privileges.AndroidDeviceStatusProvider
+import com.synkro.server.core.privileges.AndroidPermissionProbe
+import com.synkro.server.core.privileges.AndroidShizukuStateManager
+import com.synkro.server.core.privileges.CapabilityRegistry
+import com.synkro.server.core.privileges.DefaultCapabilityRegistry
+import com.synkro.server.core.privileges.OwnerMasterSwitchesStore
+import com.synkro.server.core.privileges.PermissionProbe
+import com.synkro.server.core.privileges.SharedPrefsOwnerMasterSwitchesStore
+import com.synkro.server.core.privileges.ShizukuStateManager
 import com.synkro.server.core.server.auth.AuditLogRepository
 import com.synkro.server.core.server.auth.ChallengeService
 import com.synkro.server.core.server.auth.JwtSigningKeyProvider
@@ -15,6 +24,8 @@ import com.synkro.server.core.server.auth.PairingService
 import com.synkro.server.core.server.auth.RefreshTokenRepository
 import com.synkro.server.core.server.auth.TokenService
 import com.synkro.server.core.server.contract.ContractConstants
+import com.synkro.server.core.server.http.CapabilitiesProvider
+import com.synkro.server.core.server.http.DeviceStatusProvider
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.http.SynkroServerDependencies
@@ -31,6 +42,10 @@ import com.synkro.server.data.prefs.PairingApprovalCoordinator
 import com.synkro.server.data.prefs.SynkroPreferences
 import com.synkro.server.tls.AndroidKeystoreJwtKeyProvider
 import com.synkro.server.tls.AndroidKeystoreTlsProvider
+import com.synkro.server.ui.AndroidServerControlActions
+import com.synkro.server.ui.HostAddressProvider
+import com.synkro.server.ui.LocalHostAddressProvider
+import com.synkro.server.ui.ServerControlActions
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -66,6 +81,32 @@ abstract class ServerBindingsModule {
     @Binds
     @Singleton
     abstract fun bindPairingApprovalHandler(impl: PairingApprovalCoordinator): PairingApprovalHandler
+
+    @Binds
+    @Singleton
+    abstract fun bindShizukuStateManager(impl: AndroidShizukuStateManager): ShizukuStateManager
+
+    @Binds
+    @Singleton
+    abstract fun bindPermissionProbe(impl: AndroidPermissionProbe): PermissionProbe
+
+    @Binds
+    @Singleton
+    abstract fun bindOwnerMasterSwitchesStore(
+        impl: SharedPrefsOwnerMasterSwitchesStore,
+    ): OwnerMasterSwitchesStore
+
+    @Binds
+    @Singleton
+    abstract fun bindCapabilitiesProvider(impl: CapabilityRegistry): CapabilitiesProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindHostAddressProvider(impl: LocalHostAddressProvider): HostAddressProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindServerControlActions(impl: AndroidServerControlActions): ServerControlActions
 }
 
 @Module
@@ -117,6 +158,34 @@ object ServerProvidesModule {
         serverVersion = BuildConfig.VERSION_NAME,
         bindHost = "0.0.0.0",
         port = ContractConstants.DEFAULT_HTTPS_PORT,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideDeviceStatusProvider(
+        @ApplicationContext context: Context,
+        config: SynkroServerConfig,
+        clock: Clock,
+    ): DeviceStatusProvider = AndroidDeviceStatusProvider(
+        context = context,
+        serverConfig = config,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideCapabilityRegistry(
+        shizukuStateManager: ShizukuStateManager,
+        permissionProbe: PermissionProbe,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        eventBus: SynkroEventBus,
+        clock: Clock,
+    ): CapabilityRegistry = DefaultCapabilityRegistry(
+        shizukuStateManager = shizukuStateManager,
+        permissionProbe = permissionProbe,
+        ownerSwitches = ownerSwitchesStore,
+        eventBus = eventBus,
         clock = clock,
     )
 
@@ -184,6 +253,8 @@ object ServerProvidesModule {
         challengeService: ChallengeService,
         eventBus: SynkroEventBus,
         wsSessionRegistry: WsSessionRegistry,
+        deviceStatusProvider: DeviceStatusProvider,
+        capabilitiesProvider: CapabilitiesProvider,
     ): SynkroServerDependencies = SynkroServerDependencies(
         config = config,
         pairingService = pairingService,
@@ -191,6 +262,8 @@ object ServerProvidesModule {
         challengeService = challengeService,
         eventBus = eventBus,
         wsSessionRegistry = wsSessionRegistry,
+        deviceStatusProvider = deviceStatusProvider,
+        capabilitiesProvider = capabilitiesProvider,
     )
 
     @Provides

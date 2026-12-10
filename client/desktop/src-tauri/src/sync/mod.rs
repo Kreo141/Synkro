@@ -272,4 +272,106 @@ mod tests {
         let first = rx.recv().await.unwrap();
         assert_eq!(first.device_id, "dev_01");
     }
+
+    #[tokio::test]
+    async fn sync_manager_updates_capabilities_and_handles_revoked_stopped_and_resync() {
+        let sync = SyncManager::new();
+        let mut rx = sync.subscribe();
+
+        sync.upsert_profile(DeviceProfile {
+            device_id: "dev_02".to_owned(),
+            device_name: "Pixel 9".to_owned(),
+            client_id: "cli_02".to_owned(),
+            tailscale_host: "pixel9.tailnet.ts.net".to_owned(),
+            optional_lan_ip: None,
+            spki_sha256_pin: "sha256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU".to_owned(),
+            connection_state: DeviceConnectionState::Connected,
+            last_rtt_ms: None,
+            last_seen_seq: Some(10),
+            last_status: None,
+            last_capabilities: None,
+        })
+        .await;
+
+        let caps_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../shared/fixtures/json/valid/device-capabilities.json");
+        let caps_json: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(caps_path).unwrap()).unwrap();
+
+        sync.handle_ws_event(
+            "dev_02",
+            WsClientEvent::DomainEvent {
+                envelope: WsEnvelope {
+                    id: "evt_cap_1".to_owned(),
+                    event_type: "capability.changed".to_owned(),
+                    seq: Some(11),
+                    timestamp: "2026-12-10T10:20:00.000Z".to_owned(),
+                    correlation_id: None,
+                    payload: caps_json,
+                },
+            },
+        )
+        .await;
+
+        let after_cap = sync.get_profile("dev_02").await.unwrap();
+        assert!(after_cap.last_capabilities.is_some());
+        assert_eq!(after_cap.last_seen_seq, Some(11));
+
+        sync.handle_ws_event(
+            "dev_02",
+            WsClientEvent::SyncRequired {
+                payload: crate::contracts::WsSyncRequiredPayload {
+                    reason: crate::contracts::WsSyncRequiredReason::BufferOverflow,
+                    domains: vec![crate::contracts::WsTopic::Capabilities],
+                },
+            },
+        )
+        .await;
+
+        sync.handle_ws_event(
+            "dev_02",
+            WsClientEvent::Stopped {
+                reason: crate::net::ws::WsStopReason::OwnerStoppedServer,
+            },
+        )
+        .await;
+        assert_eq!(
+            sync.get_profile("dev_02").await.unwrap().connection_state,
+            DeviceConnectionState::OwnerStopped
+        );
+
+        sync.handle_ws_event(
+            "dev_02",
+            WsClientEvent::Stopped {
+                reason: crate::net::ws::WsStopReason::ClientRevoked,
+            },
+        )
+        .await;
+        assert_eq!(
+            sync.get_profile("dev_02").await.unwrap().connection_state,
+            DeviceConnectionState::Revoked
+        );
+
+        // Verify broadcast delivered all 4 events in order
+        assert!(matches!(
+            rx.recv().await.unwrap().event,
+            WsClientEvent::DomainEvent { .. }
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap().event,
+            WsClientEvent::SyncRequired { .. }
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap().event,
+            WsClientEvent::Stopped {
+                reason: crate::net::ws::WsStopReason::OwnerStoppedServer
+            }
+        ));
+        assert!(matches!(
+            rx.recv().await.unwrap().event,
+            WsClientEvent::Stopped {
+                reason: crate::net::ws::WsStopReason::ClientRevoked
+            }
+        ));
+    }
 }
