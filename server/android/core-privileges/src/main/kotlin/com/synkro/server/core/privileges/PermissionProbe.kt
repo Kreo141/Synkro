@@ -35,7 +35,7 @@ data class PermissionSnapshot(
         get() = apiLevel >= Build.VERSION_CODES.TIRAMISU
 }
 
-interface PermissionProbe {
+fun interface PermissionProbe {
     fun probe(): PermissionSnapshot
 }
 

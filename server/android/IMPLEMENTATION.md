@@ -65,7 +65,10 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
 - **Checkpoint 3 (`1817a08` triage & fix):**
   - `jvm-contract-tests` (`:core-events:test` + `:core-server:test`, including `DeviceRoutesTest`) PASSED GREEN, and `:core-privileges` compiled cleanly.
   - Fixed `CapabilityRegistryTest` failure (`CapabilityRegistry.kt`): removed `.drop(1)` from `DefaultCapabilityRegistry.startObserving(scope)` collectors so early `StateFlow` transitions before collector startup are never dropped (unchanged initial replays remain deduplicated by `SemanticState`), and added `testScheduler.runCurrent()` right after `startObserving` in `CapabilityRegistryTest.kt`.
-  - Proactive fix in `CompanionViewModelTest.kt`: wrapped test body in `try { ... } finally { viewModel.viewModelScope.cancel(); collectJob.cancel() }` so infinite `viewModelScope` `StateFlow` collectors and delayed refresh jobs terminate cleanly before `runTest` completes.
+  - Proactive fix in `CompanionViewModelTest.kt`: wrapped test body in `try { ... } finally { viewModel.viewModelScope.cancel(); collectJob.cancel() }` and launched `async(dispatcher)` so coroutine scheduling and cleanup are deterministic before `runTest` completes.
+- **Checkpoint 3 (CI Run #5 triage & fix):**
+  - `jvm-contract-tests`, `:core-privileges:testDebugUnitTest`, `:app:compileDebugKotlin`, `:app:hiltJavaCompileDebug`, and DEX packaging all PASSED GREEN.
+  - Changed `interface PermissionProbe` -> `fun interface PermissionProbe` in `core-privileges/.../PermissionProbe.kt` to enable SAM lambda construction in `CompanionViewModelTest.kt:179` (matching `DeviceStatusProvider`, `CapabilitiesProvider`, and `HostAddressProvider`).
 
 ### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.
