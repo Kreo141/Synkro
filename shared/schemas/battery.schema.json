@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/battery.schema.json",
+  "title": "Synkro Battery Monitoring & Protection Schemas",
+  "$defs": {
+    "BatteryStatus": {
+      "type": "object",
+      "required": ["level_percent", "is_charging", "plug_source", "health", "temperature_c", "voltage_mv", "power_save_mode", "updated_at"],
+      "properties": {
+        "level_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "is_charging": { "type": "boolean" },
+        "plug_source": { "type": "string", "enum": ["none", "ac", "usb", "wireless", "dock", "unknown"] },
+        "health": { "type": "string", "enum": ["good", "overheat", "dead", "over_voltage", "cold", "unknown"] },
+        "temperature_c": { "type": "number" },
+        "voltage_mv": { "type": "integer", "minimum": 0 },
+        "power_save_mode": { "type": "boolean" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "BatteryConfig": {
+      "type": "object",
+      "required": ["low_threshold_percent", "critical_threshold_percent", "high_temp_celsius", "local_notification_enabled", "synkro_power_save"],
+      "properties": {
+        "low_threshold_percent": { "type": "integer", "minimum": 5, "maximum": 50 },
+        "critical_threshold_percent": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "high_temp_celsius": { "type": "number", "minimum": 35, "maximum": 60 },
+        "local_notification_enabled": { "type": "boolean" },
+        "synkro_power_save": {
+          "type": "object",
+          "required": ["enabled", "cap_stream_fps", "cap_stream_max_dimension", "pause_periodic_location"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "cap_stream_fps": { "type": "integer", "minimum": 5, "maximum": 60 },
+            "cap_stream_max_dimension": { "type": "integer", "minimum": 480, "maximum": 1920 },
+            "pause_periodic_location": { "type": "boolean" }
+          }
+        }
+      }
+    },
+    "BatteryAlertEvent": {
+      "type": "object",
+      "required": ["alert_type", "level_percent", "temperature_c", "power_save_applied", "triggered_at"],
+      "properties": {
+        "alert_type": { "type": "string", "enum": ["low", "critical", "high_temperature", "recovered"] },
+        "level_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "temperature_c": { "type": "number" },
+        "power_save_applied": { "type": "boolean" },
+        "triggered_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

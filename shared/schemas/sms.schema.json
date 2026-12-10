@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/sms.schema.json",
+  "title": "Synkro SMS Management Schemas",
+  "$defs": {
+    "SmsMessageStatus": {
+      "type": "string",
+      "enum": ["received", "queued", "sending", "sent", "delivered", "failed"]
+    },
+    "SmsSubscription": {
+      "type": "object",
+      "required": ["subscription_id", "slot_index", "display_name", "is_default"],
+      "properties": {
+        "subscription_id": { "type": "integer" },
+        "slot_index": { "type": "integer", "minimum": 0 },
+        "display_name": { "type": "string" },
+        "carrier_name": { "type": ["string", "null"] },
+        "phone_number": { "type": ["string", "null"] },
+        "is_default": { "type": "boolean" }
+      }
+    },
+    "SmsConversation": {
+      "type": "object",
+      "required": ["thread_id", "addresses", "snippet", "unread_count", "message_count", "last_message_at"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "addresses": { "type": "array", "items": { "type": "string" } },
+        "contact_name": { "type": ["string", "null"] },
+        "snippet": { "type": "string" },
+        "unread_count": { "type": "integer", "minimum": 0 },
+        "message_count": { "type": "integer", "minimum": 0 },
+        "last_message_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SmsMessage": {
+      "type": "object",
+      "required": ["message_id", "thread_id", "direction", "address", "body", "status", "timestamp"],
+      "properties": {
+        "message_id": { "type": "string" },
+        "client_message_id": { "type": ["string", "null"] },
+        "thread_id": { "type": "string" },
+        "direction": { "type": "string", "enum": ["inbound", "outbound"] },
+        "address": { "type": "string" },
+        "contact_name": { "type": ["string", "null"] },
+        "body": { "type": "string" },
+        "status": { "$ref": "#/$defs/SmsMessageStatus" },
+        "read": { "type": "boolean" },
+        "subscription_id": { "type": ["integer", "null"] },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SmsConversationListResponse": {
+      "type": "object",
+      "required": ["items", "has_more"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/SmsConversation" } },
+        "next_cursor": { "type": ["string", "null"] },
+        "has_more": { "type": "boolean" }
+      }
+    },
+    "SmsMessageListResponse": {
+      "type": "object",
+      "required": ["items", "has_more"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/SmsMessage" } },
+        "next_cursor": { "type": ["string", "null"] },
+        "has_more": { "type": "boolean" }
+      }
+    },
+    "SendSmsRequest": {
+      "type": "object",
+      "required": ["client_message_id", "recipient", "body"],
+      "properties": {
+        "client_message_id": { "type": "string", "format": "uuid" },
+        "recipient": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "subscription_id": { "type": ["integer", "null"] }
+      }
+    },
+    "SendSmsResponse": {
+      "type": "object",
+      "required": ["message_id", "client_message_id", "status", "parts_count", "accepted_at"],
+      "properties": {
+        "message_id": { "type": "string" },
+        "client_message_id": { "type": "string", "format": "uuid" },
+        "status": { "$ref": "#/$defs/SmsMessageStatus" },
+        "parts_count": { "type": "integer", "minimum": 1 },
+        "accepted_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SmsStatusEvent": {
+      "type": "object",
+      "required": ["message_id", "status", "updated_at"],
+      "properties": {
+        "message_id": { "type": "string" },
+        "client_message_id": { "type": ["string", "null"] },
+        "status": { "$ref": "#/$defs/SmsMessageStatus" },
+        "error_code": { "type": ["string", "null"] },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    }
+  }
+}

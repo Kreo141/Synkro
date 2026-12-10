@@ -1,0 +1,1049 @@
+openapi: 3.1.0
+info:
+  title: Synkro Android Management API
+  version: 1.0.0
+  description: |
+    Authoritative REST control-plane and file-transfer contract for the Synkro Remote Android
+    Management System. All endpoints run over TLS 1.3 with SPKI certificate pinning on port 8443.
+  license:
+    name: Apache-2.0
+servers:
+  - url: https://{host}:{port}/api/v1
+    description: Android Server over Tailscale or LAN
+    variables:
+      host:
+        default: android-device.tailnet.ts.net
+      port:
+        default: "8443"
+
+security:
+  - BearerAuth: []
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Device
+  - name: Stream
+  - name: Notifications
+  - name: SMS
+  - name: Commands
+  - name: Location
+  - name: Files
+  - name: Connectivity
+  - name: Battery
+
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: getHealth
+      security: []
+      summary: Unauthenticated minimal server liveness check
+      responses:
+        "200":
+          description: Server healthy
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/common.schema.json#/$defs/HealthResponse"
+
+  /auth/pair:
+    post:
+      tags: [Auth]
+      operationId: pairClient
+      security: []
+      summary: Complete out-of-band pairing with an active pairing code
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.schema.json#/$defs/PairRequest"
+      responses:
+        "201":
+          description: Client paired successfully
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/common.schema.json#/$defs/PairResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "410":
+          $ref: "#/components/responses/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/token:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      security: []
+      summary: Rotate refresh token and mint a fresh access JWT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.schema.json#/$defs/TokenRefreshRequest"
+      responses:
+        "200":
+          description: Fresh tokens issued
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/common.schema.json#/$defs/TokenRefreshResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/challenge:
+    post:
+      tags: [Auth]
+      operationId: createAuthChallenge
+      security: []
+      summary: Issue a 32-byte nonce for Ed25519 re-authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_id]
+              properties:
+                client_id:
+                  type: string
+      responses:
+        "200":
+          description: Nonce issued
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/common.schema.json#/$defs/ChallengeResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyAuthChallenge
+      security: []
+      summary: Verify signed challenge nonce and mint tokens
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/common.schema.json#/$defs/VerifyChallengeRequest"
+      responses:
+        "200":
+          description: Challenge verified
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/common.schema.json#/$defs/TokenRefreshResponse"
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /auth/revoke:
+    post:
+      tags: [Auth]
+      operationId: revokeClient
+      summary: Revoke current client credentials and terminate active sessions
+      responses:
+        "204":
+          description: Revoked
+        "401":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /device/status:
+    get:
+      tags: [Device]
+      operationId: getDeviceStatus
+      summary: Get Android hardware, OS, display, and runtime server status
+      responses:
+        "200":
+          description: Device status snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/device.schema.json#/$defs/DeviceStatus"
+
+  /capabilities:
+    get:
+      tags: [Device]
+      operationId: getCapabilities
+      summary: Authoritative runtime feature capabilities, privileges, and OS restrictions
+      responses:
+        "200":
+          description: Capabilities snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/device.schema.json#/$defs/CapabilitiesSnapshot"
+
+  /stream/sessions:
+    post:
+      tags: [Stream]
+      operationId: createStreamSession
+      summary: Negotiate a screen streaming session and issue a single-use SBSP/1 stream token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/stream.schema.json#/$defs/CreateStreamSessionRequest"
+      responses:
+        "201":
+          description: Stream session ready immediately (Shizuku mode)
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/stream.schema.json#/$defs/StreamSessionResponse"
+        "202":
+          description: Awaiting on-device MediaProjection consent tap (Fallback mode)
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/stream.schema.json#/$defs/StreamSessionResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /stream/sessions/{sessionId}:
+    parameters:
+      - name: sessionId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Stream]
+      operationId: getStreamSession
+      summary: Inspect active stream session and encoder stats
+      responses:
+        "200":
+          description: Active session info
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/stream.schema.json#/$defs/StreamSessionResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    patch:
+      tags: [Stream]
+      operationId: patchStreamSession
+      summary: Dynamically adjust resolution, FPS, bitrate, or physical display power
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/stream.schema.json#/$defs/PatchStreamSessionRequest"
+      responses:
+        "200":
+          description: Updated session configuration
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/stream.schema.json#/$defs/StreamSessionResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Stream]
+      operationId: deleteStreamSession
+      summary: Stop active stream session and restore display power
+      responses:
+        "204":
+          description: Stream stopped
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /stream/sessions/{sessionId}/keyframe:
+    post:
+      tags: [Stream]
+      operationId: requestStreamKeyframe
+      summary: Request immediate IDR keyframe on active session
+      parameters:
+        - name: sessionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Keyframe requested
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      operationId: listNotifications
+      summary: List currently active Android notifications
+      parameters:
+        - name: include_ongoing
+          in: query
+          schema:
+            type: boolean
+            default: true
+      responses:
+        "200":
+          description: Active notifications
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/notification.schema.json#/$defs/NotificationListResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Notifications]
+      operationId: dismissAllNotifications
+      summary: Dismiss all clearable notifications
+      parameters:
+        - name: confirm
+          in: query
+          required: true
+          schema:
+            type: boolean
+            const: true
+      responses:
+        "204":
+          description: Clearable notifications dismissed
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /notifications/icons/{packageName}:
+    get:
+      tags: [Notifications]
+      operationId: getNotificationAppIcon
+      summary: Retrieve cached PNG icon for an Android package
+      parameters:
+        - name: packageName
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: PNG icon bytes
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /notifications/{notificationKey}:
+    delete:
+      tags: [Notifications]
+      operationId: dismissNotification
+      summary: Dismiss a specific clearable notification
+      parameters:
+        - name: notificationKey
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Dismissed
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /notifications/{notificationKey}/actions/{actionId}:
+    post:
+      tags: [Notifications]
+      operationId: invokeNotificationAction
+      summary: Execute a notification action button or RemoteInput inline reply
+      parameters:
+        - name: notificationKey
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: actionId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/notification.schema.json#/$defs/NotificationActionRequest"
+      responses:
+        "200":
+          description: Action invoked
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /sms/conversations:
+    get:
+      tags: [SMS]
+      operationId: listSmsConversations
+      summary: List paginated SMS conversations
+      parameters:
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated SMS conversations
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/sms.schema.json#/$defs/SmsConversationListResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /sms/conversations/{threadId}/messages:
+    get:
+      tags: [SMS]
+      operationId: listSmsMessages
+      summary: List paginated messages in an SMS thread
+      parameters:
+        - name: threadId
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+      responses:
+        "200":
+          description: Paginated messages
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/sms.schema.json#/$defs/SmsMessageListResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /sms/send:
+    post:
+      tags: [SMS]
+      operationId: sendSms
+      summary: Send an SMS message (idempotent on client_message_id)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/sms.schema.json#/$defs/SendSmsRequest"
+      responses:
+        "202":
+          description: SMS queued for carrier dispatch
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/sms.schema.json#/$defs/SendSmsResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "429":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /sms/subscriptions:
+    get:
+      tags: [SMS]
+      operationId: listSmsSubscriptions
+      summary: List active SIM subscriptions for dual-SIM SMS sending
+      responses:
+        "200":
+          description: Active SIM subscriptions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "../schemas/sms.schema.json#/$defs/SmsSubscription"
+
+  /commands/catalog:
+    get:
+      tags: [Commands]
+      operationId: getCommandCatalog
+      summary: List supported command templates and active on-device command policy
+      responses:
+        "200":
+          description: Command catalog
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/command.schema.json#/$defs/CommandCatalogResponse"
+
+  /commands/execute:
+    post:
+      tags: [Commands]
+      operationId: executeCommand
+      summary: Execute a structured template or (if opted-in) Shizuku shell command
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/command.schema.json#/$defs/ExecuteCommandRequest"
+      responses:
+        "200":
+          description: Command completed synchronously
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/command.schema.json#/$defs/CommandJob"
+        "202":
+          description: Streaming command started; subscribe to command.output over WS
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/command.schema.json#/$defs/CommandJob"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "501":
+          $ref: "#/components/responses/ErrorResponse"
+        "504":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /commands/{commandId}:
+    get:
+      tags: [Commands]
+      operationId: getCommandJob
+      summary: Get status and output summary for a command job
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Command job details
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/command.schema.json#/$defs/CommandJob"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /commands/{commandId}/cancel:
+    post:
+      tags: [Commands]
+      operationId: cancelCommandJob
+      summary: Terminate a running command job
+      parameters:
+        - name: commandId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "202":
+          description: Cancellation requested
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /location/current:
+    get:
+      tags: [Location]
+      operationId: getCurrentLocation
+      summary: Acquire an on-demand location fix
+      parameters:
+        - name: accuracy
+          in: query
+          schema:
+            type: string
+            enum: [balanced, high_accuracy]
+            default: balanced
+        - name: timeout_ms
+          in: query
+          schema:
+            type: integer
+            minimum: 1000
+            maximum: 60000
+            default: 15000
+        - name: max_age_ms
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 60000
+      responses:
+        "200":
+          description: Current location fix
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/location.schema.json#/$defs/LocationFix"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "503":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /location/config:
+    get:
+      tags: [Location]
+      operationId: getLocationConfig
+      summary: Read periodic location monitoring configuration
+      responses:
+        "200":
+          description: Location monitoring config
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/location.schema.json#/$defs/LocationConfig"
+    put:
+      tags: [Location]
+      operationId: updateLocationConfig
+      summary: Enable, configure, or disable periodic location monitoring
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/location.schema.json#/$defs/LocationConfig"
+      responses:
+        "200":
+          description: Updated config
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/location.schema.json#/$defs/LocationConfig"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /location/history:
+    get:
+      tags: [Location]
+      operationId: getLocationHistory
+      summary: Retrieve recent stored location fixes
+      parameters:
+        - name: since
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Location history
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/location.schema.json#/$defs/LocationHistoryResponse"
+
+  /files/roots:
+    get:
+      tags: [Files]
+      operationId: listStorageRoots
+      summary: List authorized storage roots and access mode
+      responses:
+        "200":
+          description: Authorized storage roots
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/StorageRootListResponse"
+
+  /files:
+    get:
+      tags: [Files]
+      operationId: listFiles
+      summary: List entries inside an authorized directory
+      parameters:
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+            default: "/"
+        - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name, modified, size]
+            default: name
+      responses:
+        "200":
+          description: Directory listing
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/FileListResponse"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Files]
+      operationId: deleteFile
+      summary: Delete a file or directory
+      parameters:
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: recursive
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "204":
+          description: Deleted
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/stat:
+    get:
+      tags: [Files]
+      operationId: statFile
+      summary: Retrieve metadata and optional SHA-256 checksum for a file or directory
+      parameters:
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: compute_sha256
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: File metadata
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/FileEntry"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/mkdir:
+    post:
+      tags: [Files]
+      operationId: createDirectory
+      summary: Create a directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/file.schema.json#/$defs/MkdirRequest"
+      responses:
+        "201":
+          description: Directory created
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/FileEntry"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/move:
+    patch:
+      tags: [Files]
+      operationId: moveFile
+      summary: Rename or move a file or directory within an authorized root
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/file.schema.json#/$defs/MoveFileRequest"
+      responses:
+        "200":
+          description: File moved
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/FileEntry"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/download:
+    get:
+      tags: [Files]
+      operationId: downloadFile
+      summary: Download file bytes with RFC 9110 Range resume support
+      parameters:
+        - name: root_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: Range
+          in: header
+          schema:
+            type: string
+            example: "bytes=0-1048575"
+      responses:
+        "200":
+          description: Full file stream
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "206":
+          description: Partial file stream (Range)
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/uploads:
+    post:
+      tags: [Files]
+      operationId: initUpload
+      summary: Initiate a resumable chunked file upload session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/file.schema.json#/$defs/InitUploadRequest"
+      responses:
+        "201":
+          description: Upload session created
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/UploadSession"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "507":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /files/uploads/{uploadId}:
+    parameters:
+      - name: uploadId
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      tags: [Files]
+      operationId: getUploadStatus
+      summary: Query persisted byte offset of a resumable upload
+      responses:
+        "200":
+          description: Upload state
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/UploadSession"
+        "404":
+          $ref: "#/components/responses/ErrorResponse"
+    patch:
+      tags: [Files]
+      operationId: uploadChunk
+      summary: Append binary chunk at X-Upload-Offset
+      parameters:
+        - name: X-Upload-Offset
+          in: header
+          required: true
+          schema:
+            type: integer
+            minimum: 0
+        - name: X-Chunk-Sha256
+          in: header
+          required: false
+          schema:
+            type: string
+            pattern: "^[0-9a-f]{64}$"
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: Chunk acknowledged
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/UploadSession"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+    delete:
+      tags: [Files]
+      operationId: abortUpload
+      summary: Cancel upload session and remove staging data
+      responses:
+        "204":
+          description: Upload aborted
+
+  /files/uploads/{uploadId}/complete:
+    post:
+      tags: [Files]
+      operationId: completeUpload
+      summary: Verify full SHA-256 digest and commit staged file atomically
+      parameters:
+        - name: uploadId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Upload finalized
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/file.schema.json#/$defs/CompleteUploadResponse"
+        "422":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /connectivity:
+    get:
+      tags: [Connectivity]
+      operationId: getConnectivity
+      summary: Retrieve Wi-Fi, cellular, and Tailscale connectivity status
+      responses:
+        "200":
+          description: Connectivity snapshot
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/connectivity.schema.json#/$defs/ConnectivityStatus"
+
+  /connectivity/radio:
+    post:
+      tags: [Connectivity]
+      operationId: toggleRadio
+      summary: Privileged Shizuku-only Wi-Fi or mobile data toggle (disabled by default)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/connectivity.schema.json#/$defs/RadioToggleRequest"
+      responses:
+        "200":
+          description: Radio toggled
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/connectivity.schema.json#/$defs/ConnectivityStatus"
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
+        "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "501":
+          $ref: "#/components/responses/ErrorResponse"
+
+  /battery:
+    get:
+      tags: [Battery]
+      operationId: getBatteryStatus
+      summary: Retrieve current battery telemetry
+      responses:
+        "200":
+          description: Battery status
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/battery.schema.json#/$defs/BatteryStatus"
+
+  /battery/config:
+    get:
+      tags: [Battery]
+      operationId: getBatteryConfig
+      summary: Get low-battery alert thresholds and Synkro power-saving rules
+      responses:
+        "200":
+          description: Battery configuration
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/battery.schema.json#/$defs/BatteryConfig"
+    put:
+      tags: [Battery]
+      operationId: updateBatteryConfig
+      summary: Update low-battery alert thresholds and Synkro power-saving rules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/battery.schema.json#/$defs/BatteryConfig"
+      responses:
+        "200":
+          description: Updated battery configuration
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/battery.schema.json#/$defs/BatteryConfig"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    LimitParam:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    CursorParam:
+      name: cursor
+      in: query
+      schema:
+        type: string
+
+  responses:
+    ErrorResponse:
+      description: Standardized Synkro error envelope
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/common.schema.json#/$defs/ErrorEnvelope"

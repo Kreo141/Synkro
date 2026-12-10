@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/device.schema.json",
+  "title": "Synkro Device Status & Capabilities Schemas",
+  "$defs": {
+    "FeatureStatus": {
+      "type": "string",
+      "enum": ["available", "permission_required", "privilege_required", "disabled_by_owner", "unsupported_on_os"]
+    },
+    "CapabilityEntry": {
+      "type": "object",
+      "required": ["status", "degraded", "details"],
+      "properties": {
+        "status": { "$ref": "#/$defs/FeatureStatus" },
+        "degraded": { "type": "boolean" },
+        "details": { "type": "object", "additionalProperties": true },
+        "remediation": { "type": ["string", "null"] }
+      }
+    },
+    "DisplayMetrics": {
+      "type": "object",
+      "required": ["width_px", "height_px", "density_dpi", "refresh_rate_hz", "rotation_deg"],
+      "properties": {
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 },
+        "density_dpi": { "type": "integer", "minimum": 72 },
+        "refresh_rate_hz": { "type": "number", "minimum": 1 },
+        "rotation_deg": { "type": "integer", "enum": [0, 90, 180, 270] }
+      }
+    },
+    "DeviceStatus": {
+      "type": "object",
+      "required": ["device_id", "device_name", "manufacturer", "model", "android_release", "api_level", "display", "uptime_seconds", "server_version", "contract_version", "timestamp"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "device_name": { "type": "string" },
+        "manufacturer": { "type": "string" },
+        "model": { "type": "string" },
+        "android_release": { "type": "string" },
+        "api_level": { "type": "integer", "minimum": 29 },
+        "display": { "$ref": "#/$defs/DisplayMetrics" },
+        "uptime_seconds": { "type": "integer", "minimum": 0 },
+        "server_version": { "type": "string" },
+        "contract_version": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CapabilitiesSnapshot": {
+      "type": "object",
+      "required": ["updated_at", "shizuku_active", "shizuku_authorized", "features"],
+      "properties": {
+        "updated_at": { "type": "string", "format": "date-time" },
+        "shizuku_active": { "type": "boolean" },
+        "shizuku_authorized": { "type": "boolean" },
+        "features": {
+          "type": "object",
+          "required": ["screen_stream", "screen_input", "notifications", "sms", "commands", "location", "files", "connectivity", "battery"],
+          "properties": {
+            "screen_stream": { "$ref": "#/$defs/CapabilityEntry" },
+            "screen_input": { "$ref": "#/$defs/CapabilityEntry" },
+            "notifications": { "$ref": "#/$defs/CapabilityEntry" },
+            "sms": { "$ref": "#/$defs/CapabilityEntry" },
+            "commands": { "$ref": "#/$defs/CapabilityEntry" },
+            "location": { "$ref": "#/$defs/CapabilityEntry" },
+            "files": { "$ref": "#/$defs/CapabilityEntry" },
+            "connectivity": { "$ref": "#/$defs/CapabilityEntry" },
+            "battery": { "$ref": "#/$defs/CapabilityEntry" }
+          }
+        }
+      }
+    }
+  }
+}

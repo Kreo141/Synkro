@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/command.schema.json",
+  "title": "Synkro Remote Debugging & Command Execution Schemas",
+  "$defs": {
+    "CommandPrivilege": { "type": "string", "enum": ["standard", "shizuku"] },
+    "CommandRiskTier": { "type": "string", "enum": ["readonly", "mutating", "arbitrary"] },
+    "CommandTemplate": {
+      "type": "object",
+      "required": ["template_id", "name", "description", "privilege", "risk_tier", "allowed_now"],
+      "properties": {
+        "template_id": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "privilege": { "$ref": "#/$defs/CommandPrivilege" },
+        "risk_tier": { "$ref": "#/$defs/CommandRiskTier" },
+        "allowed_now": { "type": "boolean" },
+        "args_schema": { "type": "object", "additionalProperties": true }
+      }
+    },
+    "CommandCatalogResponse": {
+      "type": "object",
+      "required": ["policy", "templates"],
+      "properties": {
+        "policy": {
+          "type": "object",
+          "required": ["readonly_enabled", "mutating_enabled", "arbitrary_shell_enabled"],
+          "properties": {
+            "readonly_enabled": { "type": "boolean" },
+            "mutating_enabled": { "type": "boolean" },
+            "arbitrary_shell_enabled": { "type": "boolean" }
+          }
+        },
+        "templates": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CommandTemplate" }
+        }
+      }
+    },
+    "ExecuteCommandRequest": {
+      "type": "object",
+      "required": ["mode"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["template", "shell"] },
+        "template_id": { "type": ["string", "null"] },
+        "template_args": { "type": "object", "additionalProperties": true },
+        "command": { "type": ["string", "null"], "maxLength": 2048 },
+        "timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 300000, "default": 30000 },
+        "max_output_bytes": { "type": "integer", "minimum": 1024, "maximum": 4194304, "default": 1048576 },
+        "stream_output": { "type": "boolean", "default": false }
+      }
+    },
+    "CommandJob": {
+      "type": "object",
+      "required": ["command_id", "status", "started_at", "truncated"],
+      "properties": {
+        "command_id": { "type": "string" },
+        "status": { "type": "string", "enum": ["running", "completed", "timed_out", "canceled", "failed"] },
+        "exit_code": { "type": ["integer", "null"] },
+        "stdout": { "type": ["string", "null"] },
+        "stderr": { "type": ["string", "null"] },
+        "truncated": { "type": "boolean" },
+        "duration_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "started_at": { "type": "string", "format": "date-time" },
+        "completed_at": { "type": ["string", "null"], "format": "date-time" }
+      }
+    },
+    "CommandOutputEvent": {
+      "type": "object",
+      "required": ["command_id", "stream", "chunk", "offset_bytes", "truncated"],
+      "properties": {
+        "command_id": { "type": "string" },
+        "stream": { "type": "string", "enum": ["stdout", "stderr"] },
+        "chunk": { "type": "string" },
+        "offset_bytes": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "CommandCompletedEvent": {
+      "type": "object",
+      "required": ["command_id", "status", "duration_ms", "truncated"],
+      "properties": {
+        "command_id": { "type": "string" },
+        "exit_code": { "type": ["integer", "null"] },
+        "status": { "type": "string", "enum": ["completed", "timed_out", "canceled", "failed"] },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" }
+      }
+    }
+  }
+}

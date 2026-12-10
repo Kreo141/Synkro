@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/stream.schema.json",
+  "title": "Synkro Screen Streaming Session Schemas",
+  "$defs": {
+    "StreamCodec": {
+      "type": "string",
+      "enum": ["h264", "h265", "av1"]
+    },
+    "StreamBackend": {
+      "type": "string",
+      "enum": ["auto", "shizuku_scrcpy", "media_projection"]
+    },
+    "CreateStreamSessionRequest": {
+      "type": "object",
+      "properties": {
+        "preferred_backend": { "$ref": "#/$defs/StreamBackend", "default": "auto" },
+        "codec": { "$ref": "#/$defs/StreamCodec", "default": "h264" },
+        "max_dimension": { "type": "integer", "minimum": 360, "maximum": 4096, "default": 1280 },
+        "max_fps": { "type": "integer", "minimum": 5, "maximum": 120, "default": 30 },
+        "bitrate_bps": { "type": "integer", "minimum": 250000, "maximum": 24000000, "default": 4000000 },
+        "turn_screen_off": { "type": "boolean", "default": false },
+        "input_enabled": { "type": "boolean", "default": true },
+        "replace_existing": { "type": "boolean", "default": false }
+      }
+    },
+    "PatchStreamSessionRequest": {
+      "type": "object",
+      "properties": {
+        "max_dimension": { "type": "integer", "minimum": 360, "maximum": 4096 },
+        "max_fps": { "type": "integer", "minimum": 5, "maximum": 120 },
+        "bitrate_bps": { "type": "integer", "minimum": 250000, "maximum": 24000000 },
+        "turn_screen_off": { "type": "boolean" }
+      }
+    },
+    "StreamStats": {
+      "type": "object",
+      "required": ["encoded_frames", "dropped_frames", "current_fps", "current_bitrate_bps"],
+      "properties": {
+        "encoded_frames": { "type": "integer", "minimum": 0 },
+        "dropped_frames": { "type": "integer", "minimum": 0 },
+        "current_fps": { "type": "number", "minimum": 0 },
+        "current_bitrate_bps": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "StreamSessionResponse": {
+      "type": "object",
+      "required": ["session_id", "state", "backend", "protocol", "stream_port", "codec", "width", "height", "max_fps", "bitrate_bps", "input_enabled", "created_at"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "state": {
+          "type": "string",
+          "enum": ["awaiting_device_consent", "ready", "streaming", "stopped", "failed"]
+        },
+        "backend": { "type": "string", "enum": ["shizuku_scrcpy", "media_projection"] },
+        "protocol": { "type": "string", "const": "sbsp/1" },
+        "stream_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "stream_token": { "type": ["string", "null"], "description": "Single-use 32-byte base64url token, present only on creation" },
+        "stream_token_expires_at": { "type": ["string", "null"], "format": "date-time" },
+        "codec": { "$ref": "#/$defs/StreamCodec" },
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 },
+        "max_fps": { "type": "integer", "minimum": 5 },
+        "bitrate_bps": { "type": "integer", "minimum": 250000 },
+        "turn_screen_off": { "type": "boolean" },
+        "input_enabled": { "type": "boolean" },
+        "stats": { "$ref": "#/$defs/StreamStats" },
+        "created_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "StreamStateEvent": {
+      "type": "object",
+      "required": ["session_id", "state", "backend"],
+      "properties": {
+        "session_id": { "type": "string" },
+        "state": { "type": "string", "enum": ["awaiting_device_consent", "ready", "streaming", "stopped", "failed"] },
+        "backend": { "type": "string", "enum": ["shizuku_scrcpy", "media_projection"] },
+        "reason": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/common.schema.json",
+  "title": "Synkro Common & Authentication Schemas",
+  "$defs": {
+    "ErrorEnvelope": {
+      "type": "object",
+      "required": ["error"],
+      "properties": {
+        "error": { "$ref": "#/$defs/ErrorBody" }
+      }
+    },
+    "ErrorBody": {
+      "type": "object",
+      "required": ["code", "category", "message", "details", "retryable", "request_id", "timestamp"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^[A-Z0-9_]+$" },
+        "category": {
+          "type": "string",
+          "enum": ["auth", "permission", "privilege", "validation", "not_found", "conflict", "rate_limit", "platform_limit", "network", "internal"]
+        },
+        "message": { "type": "string" },
+        "details": { "type": "object", "additionalProperties": true },
+        "retryable": { "type": "boolean" },
+        "retry_after_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "remediation": { "type": ["string", "null"] },
+        "request_id": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+    "HealthResponse": {
+      "type": "object",
+      "required": ["status", "device_id", "server_version", "contract_version", "supported_major_versions"],
+      "properties": {
+        "status": { "type": "string", "enum": ["ok", "degraded"] },
+        "device_id": { "type": "string" },
+        "server_version": { "type": "string" },
+        "contract_version": { "type": "string" },
+        "supported_major_versions": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "PairRequest": {
+      "type": "object",
+      "required": ["pairing_code", "client_name", "client_os", "client_public_key"],
+      "properties": {
+        "pairing_code": { "type": "string", "minLength": 8, "maxLength": 64 },
+        "client_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "client_os": { "type": "string", "enum": ["linux", "windows"] },
+        "client_public_key": { "type": "string", "description": "Base64url-encoded 32-byte Ed25519 public key" }
+      }
+    },
+    "PairResponse": {
+      "type": "object",
+      "required": ["device_id", "device_name", "client_id", "access_token", "refresh_token", "expires_in_seconds", "spki_sha256"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "device_name": { "type": "string" },
+        "client_id": { "type": "string" },
+        "access_token": { "type": "string" },
+        "refresh_token": { "type": "string" },
+        "expires_in_seconds": { "type": "integer", "minimum": 60 },
+        "spki_sha256": { "type": "string" }
+      }
+    },
+    "TokenRefreshRequest": {
+      "type": "object",
+      "required": ["client_id", "refresh_token"],
+      "properties": {
+        "client_id": { "type": "string" },
+        "refresh_token": { "type": "string" }
+      }
+    },
+    "TokenRefreshResponse": {
+      "type": "object",
+      "required": ["access_token", "refresh_token", "expires_in_seconds"],
+      "properties": {
+        "access_token": { "type": "string" },
+        "refresh_token": { "type": "string" },
+        "expires_in_seconds": { "type": "integer", "minimum": 60 }
+      }
+    },
+    "ChallengeResponse": {
+      "type": "object",
+      "required": ["challenge_id", "nonce_b64url", "expires_at"],
+      "properties": {
+        "challenge_id": { "type": "string" },
+        "nonce_b64url": { "type": "string" },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "VerifyChallengeRequest": {
+      "type": "object",
+      "required": ["client_id", "challenge_id", "signature_b64url"],
+      "properties": {
+        "client_id": { "type": "string" },
+        "challenge_id": { "type": "string" },
+        "signature_b64url": { "type": "string" }
+      }
+    }
+  }
+}

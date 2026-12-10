@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/location.schema.json",
+  "title": "Synkro Location Monitoring Schemas",
+  "$defs": {
+    "LocationAccuracyMode": {
+      "type": "string",
+      "enum": ["balanced", "high_accuracy"]
+    },
+    "LocationFix": {
+      "type": "object",
+      "required": ["latitude", "longitude", "accuracy_meters", "provider", "acquired_at"],
+      "properties": {
+        "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+        "longitude": { "type": "number", "minimum": -180, "maximum": 180 },
+        "accuracy_meters": { "type": "number", "minimum": 0 },
+        "altitude_meters": { "type": ["number", "null"] },
+        "speed_mps": { "type": ["number", "null"], "minimum": 0 },
+        "bearing_deg": { "type": ["number", "null"], "minimum": 0, "maximum": 360 },
+        "provider": { "type": "string", "enum": ["gps", "network", "fused", "passive", "unknown"] },
+        "is_mock": { "type": "boolean", "default": false },
+        "acquired_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "LocationConfig": {
+      "type": "object",
+      "required": ["enabled", "interval_seconds", "accuracy"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval_seconds": { "type": "integer", "enum": [60, 300, 900, 3600] },
+        "accuracy": { "$ref": "#/$defs/LocationAccuracyMode" },
+        "active_engine": { "type": "string", "enum": ["framework_location_manager", "gms_fused"] },
+        "paused_by_owner": { "type": "boolean" }
+      }
+    },
+    "LocationHistoryResponse": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/LocationFix" }
+        }
+      }
+    },
+    "LocationStateEvent": {
+      "type": "object",
+      "required": ["enabled", "reason"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "enum": ["updated_by_client", "paused_by_owner_notification", "gps_disabled", "permission_revoked", "battery_saver_paused"]
+        }
+      }
+    }
+  }
+}

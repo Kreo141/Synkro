@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/connectivity.schema.json",
+  "title": "Synkro Device Connectivity Schemas",
+  "$defs": {
+    "WifiInfo": {
+      "type": "object",
+      "required": ["connected"],
+      "properties": {
+        "connected": { "type": "boolean" },
+        "ssid": { "type": ["string", "null"] },
+        "rssi_dbm": { "type": ["integer", "null"] },
+        "link_speed_mbps": { "type": ["integer", "null"] },
+        "local_ip": { "type": ["string", "null"] }
+      }
+    },
+    "CellularInfo": {
+      "type": "object",
+      "required": ["connected"],
+      "properties": {
+        "connected": { "type": "boolean" },
+        "network_type": { "type": ["string", "null"], "enum": ["5g", "lte", "3g", "2g", "unknown", null] },
+        "carrier_name": { "type": ["string", "null"] },
+        "is_metered": { "type": "boolean" }
+      }
+    },
+    "TailscaleInfo": {
+      "type": "object",
+      "required": ["vpn_active"],
+      "properties": {
+        "vpn_active": { "type": "boolean" },
+        "tailscale_ip": { "type": ["string", "null"] },
+        "interface_name": { "type": ["string", "null"] }
+      }
+    },
+    "ConnectivityStatus": {
+      "type": "object",
+      "required": ["online", "active_transport", "wifi", "cellular", "tailscale", "battery_optimization_exempt", "updated_at"],
+      "properties": {
+        "online": { "type": "boolean" },
+        "active_transport": { "type": "string", "enum": ["wifi", "cellular", "ethernet", "none"] },
+        "wifi": { "$ref": "#/$defs/WifiInfo" },
+        "cellular": { "$ref": "#/$defs/CellularInfo" },
+        "tailscale": { "$ref": "#/$defs/TailscaleInfo" },
+        "battery_optimization_exempt": { "type": "boolean" },
+        "updated_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "RadioToggleRequest": {
+      "type": "object",
+      "required": ["radio", "enabled"],
+      "properties": {
+        "radio": { "type": "string", "enum": ["wifi", "mobile_data"] },
+        "enabled": { "type": "boolean" },
+        "force": { "type": "boolean", "default": false }
+      }
+    }
+  }
+}

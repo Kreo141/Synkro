@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/websocket-envelope.schema.json",
+  "title": "Synkro WebSocket Event Envelope Schema",
+  "type": "object",
+  "required": ["id", "type", "timestamp", "payload"],
+  "properties": {
+    "id": { "type": "string", "minLength": 1 },
+    "type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" },
+    "seq": { "type": ["integer", "null"], "minimum": 0 },
+    "timestamp": { "type": "string", "format": "date-time" },
+    "correlation_id": { "type": ["string", "null"] },
+    "payload": { "type": "object", "additionalProperties": true }
+  },
+  "$defs": {
+    "WsAuthPayload": {
+      "type": "object",
+      "required": ["access_token", "client_version", "protocol_version"],
+      "properties": {
+        "access_token": { "type": "string" },
+        "client_version": { "type": "string" },
+        "protocol_version": { "type": "string" },
+        "resume_from_seq": { "type": ["integer", "null"], "minimum": 0 },
+        "subscriptions": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["notifications", "sms", "battery", "location", "connectivity", "commands", "stream", "capabilities"]
+          }
+        }
+      }
+    },
+    "WsAuthOkPayload": {
+      "type": "object",
+      "required": ["device_id", "client_id", "server_version", "contract_version", "heartbeat_interval_ms", "replay_status", "replayed_count"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "client_id": { "type": "string" },
+        "server_version": { "type": "string" },
+        "contract_version": { "type": "string" },
+        "heartbeat_interval_ms": { "type": "integer", "minimum": 5000 },
+        "replay_status": { "type": "string", "enum": ["none", "replayed", "gap_detected"] },
+        "replayed_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsPingPayload": {
+      "type": "object",
+      "required": ["client_time_ms"],
+      "properties": {
+        "client_time_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsPongPayload": {
+      "type": "object",
+      "required": ["client_time_ms", "server_time_ms"],
+      "properties": {
+        "client_time_ms": { "type": "integer", "minimum": 0 },
+        "server_time_ms": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://synkro.local/schemas/file.schema.json",
+  "title": "Synkro Remote File Management Schemas",
+  "$defs": {
+    "StorageAccessMode": {
+      "type": "string",
+      "enum": ["all_files", "saf", "legacy"]
+    },
+    "StorageRoot": {
+      "type": "object",
+      "required": ["root_id", "label", "access_mode", "writable", "total_bytes", "free_bytes"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "label": { "type": "string" },
+        "access_mode": { "$ref": "#/$defs/StorageAccessMode" },
+        "writable": { "type": "boolean" },
+        "total_bytes": { "type": "integer", "minimum": 0 },
+        "free_bytes": { "type": "integer", "minimum": 0 },
+        "restricted_paths": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "StorageRootListResponse": {
+      "type": "object",
+      "required": ["items"],
+      "properties": {
+        "items": { "type": "array", "items": { "$ref": "#/$defs/StorageRoot" } }
+      }
+    },
+    "FileEntry": {
+      "type": "object",
+      "required": ["root_id", "path", "name", "type", "size_bytes", "modified_at", "readable", "writable", "os_restricted"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "path": { "type": "string" },
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["file", "directory", "symlink"] },
+        "size_bytes": { "type": "integer", "minimum": 0 },
+        "mime_type": { "type": ["string", "null"] },
+        "modified_at": { "type": "string", "format": "date-time" },
+        "readable": { "type": "boolean" },
+        "writable": { "type": "boolean" },
+        "os_restricted": { "type": "boolean" },
+        "sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "FileListResponse": {
+      "type": "object",
+      "required": ["root_id", "path", "items", "has_more"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "path": { "type": "string" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/FileEntry" } },
+        "next_cursor": { "type": ["string", "null"] },
+        "has_more": { "type": "boolean" }
+      }
+    },
+    "MkdirRequest": {
+      "type": "object",
+      "required": ["root_id", "path"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "path": { "type": "string", "minLength": 1 }
+      }
+    },
+    "MoveFileRequest": {
+      "type": "object",
+      "required": ["root_id", "source_path", "destination_path"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "source_path": { "type": "string", "minLength": 1 },
+        "destination_path": { "type": "string", "minLength": 1 },
+        "overwrite": { "type": "boolean", "default": false }
+      }
+    },
+    "InitUploadRequest": {
+      "type": "object",
+      "required": ["root_id", "path", "total_size", "sha256"],
+      "properties": {
+        "root_id": { "type": "string" },
+        "path": { "type": "string", "minLength": 1 },
+        "total_size": { "type": "integer", "minimum": 0 },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "overwrite": { "type": "boolean", "default": false }
+      }
+    },
+    "UploadSession": {
+      "type": "object",
+      "required": ["upload_id", "root_id", "path", "total_size", "offset", "remaining_bytes", "chunk_size_bytes", "expires_at"],
+      "properties": {
+        "upload_id": { "type": "string" },
+        "root_id": { "type": "string" },
+        "path": { "type": "string" },
+        "total_size": { "type": "integer", "minimum": 0 },
+        "offset": { "type": "integer", "minimum": 0 },
+        "remaining_bytes": { "type": "integer", "minimum": 0 },
+        "chunk_size_bytes": { "type": "integer", "minimum": 65536 },
+        "expires_at": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CompleteUploadResponse": {
+      "type": "object",
+      "required": ["upload_id", "file", "verified_sha256"],
+      "properties": {
+        "upload_id": { "type": "string" },
+        "file": { "$ref": "#/$defs/FileEntry" },
+        "verified_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    }
+  }
+}
