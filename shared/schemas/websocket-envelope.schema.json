@@ -57,6 +57,55 @@
         "client_time_ms": { "type": "integer", "minimum": 0 },
         "server_time_ms": { "type": "integer", "minimum": 0 }
       }
+    },
+    "WsSubscribePayload": {
+      "type": "object",
+      "required": ["topics"],
+      "properties": {
+        "topics": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["notifications", "sms", "battery", "location", "connectivity", "commands", "stream", "capabilities"]
+          }
+        }
+      }
+    },
+    "WsAckPayload": {
+      "type": "object",
+      "required": ["seq"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "WsCommandCancelPayload": {
+      "type": "object",
+      "required": ["command_id"],
+      "properties": {
+        "command_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "WsSyncRequiredPayload": {
+      "type": "object",
+      "required": ["reason", "domains"],
+      "properties": {
+        "reason": { "type": "string", "enum": ["buffer_overflow", "server_restarted"] },
+        "domains": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["notifications", "sms", "battery", "location", "connectivity", "commands", "stream", "capabilities"]
+          }
+        }
+      }
+    },
+    "WsServerShuttingDownPayload": {
+      "type": "object",
+      "required": ["reason"],
+      "properties": {
+        "reason": { "type": "string", "enum": ["owner_kill_switch", "os_shutdown", "update"] },
+        "reconnect_after_ms": { "type": ["integer", "null"], "minimum": 0 }
+      }
     }
   }
 }

@@ -18,7 +18,7 @@ By defining `SBSP/1` as a clean shared contract, the Desktop Client is **complet
 
 ## 2. Session Handshake (Before Streaming Starts)
 
-1. Client first negotiates a session via `POST /api/v1/stream/sessions` on `:8443` and receives `{ session_id, stream_port, stream_token }` (single-use 32-byte token, 30s TTL).
+1. Client first negotiates a session via `POST /api/v1/stream/sessions` on `:8443` and receives `{ session_id, stream_port, stream_token }` (single-use 32-byte token encoded as unpadded RFC 4648 base64url — 43 characters — with a 30s TTL). In `MediaProjection` fallback (`202 Accepted`, `state: "awaiting_device_consent"`), `stream_token` is `null` until the owner approves the on-device dialog; once WS `stream.state_changed` reports `"ready"`, the client retrieves the freshly minted 30s `stream_token` via `GET /api/v1/stream/sessions/{sessionId}`.
 2. Client opens TLS 1.3 connection to `<device>:8444` verifying the pinned server SPKI fingerprint.
 3. **Client Hello (48 bytes fixed):**
    | Offset | Size | Type | Value / Description |
@@ -27,7 +27,7 @@ By defining `SBSP/1` as a clean shared contract, the Desktop Client is **complet
    | `4` | 1 | `u8` | `protocol_major = 1` |
    | `5` | 1 | `u8` | `protocol_minor = 0` |
    | `6` | 2 | `u16` | `client_flags` bitmask (`0x0001` = supports H.265, `0x0002` = supports AV1, `0x0004` = supports clipboard sync) |
-   | `8` | 32 | `[u8; 32]` | Raw binary `stream_token` (decoded from hex/base64url issued by REST) |
+   | `8` | 32 | `[u8; 32]` | Raw binary `stream_token` (base64url-decoded from the 43-char unpadded token issued by REST) |
    | `40` | 8 | `u64` | `reserved = 0` |
 
 4. **Server Hello (24 bytes fixed):**
@@ -68,9 +68,9 @@ After a successful handshake, **every message in both directions** uses a 12-byt
 ### `0x01` — `VIDEO_CONFIG`
 Sent at stream start and immediately before any resolution/rotation/codec reconfiguration.
 - Payload:
-  - `width: u16`
-  - `height: u16`
-  - `rotation: u8` (`0..3`)
+  - `width: u16` (post-rotation encoded video width in px — matches `INPUT_TOUCH` / `INPUT_SCROLL` coordinate space)
+  - `height: u16` (post-rotation encoded video height in px — matches `INPUT_TOUCH` / `INPUT_SCROLL` coordinate space)
+  - `rotation: u8` (`0..3`: `0=0°`, `1=90°`, `2=180°`, `3=270°` informational device rotation)
   - `codec_id: u8` (`1=H.264`, `2=H.265`, `3=AV1`)
   - `reserved: u16`
   - `extradata: [u8]` (Annex-B SPS/PPS for H.264, VPS/SPS/PPS for H.265, or sequence header OBU for AV1).
@@ -86,11 +86,11 @@ Single encoded access unit (elementary Annex-B NAL units, zero B-frames).
 
 ### `0x03` — `DISPLAY_STATE`
 Sent when orientation changes, physical display power changes, or a `FLAG_SECURE` black-frame condition is detected (when observable).
-- Payload: `width: u16`, `height: u16`, `rotation: u8`, `screen_on: u8` (`0|1`), `flags: u16`.
+- Payload (8 bytes): `width: u16`, `height: u16`, `rotation: u8`, `screen_on: u8` (`0|1`), `flags: u16` (`0x0001 = FLAG_SECURE_ACTIVE`; remaining bits reserved `0`).
 
 ### `0x04` — `CLIPBOARD_EVENT` (Server → Client)
 Pushed when Android clipboard changes (Shizuku mode only, if clipboard sync enabled).
-- Payload: `sequence: u64`, `utf8_text: [u8]` (max 64 KiB).
+- Payload: `sequence: u64`, `utf8_text: [u8]` (max **65,527 bytes** so total frame `payload_len` never exceeds 64 KiB / 65,536 bytes).
 
 ### `0x05` — `KEEPALIVE_PONG`
 Response to Client `KEEPALIVE_PING`.
@@ -156,7 +156,7 @@ Works in **both** Shizuku and Accessibility Fallback modes!
   - `0x09`: `ROTATE_DEVICE`
 
 ### `0x86` — `SET_CLIPBOARD`
-- Payload: `paste_immediately: u8` (`0|1`), `sequence: u64`, `utf8_text: [u8]` (max 64 KiB).
+- Payload: `paste_immediately: u8` (`0|1`), `sequence: u64`, `utf8_text: [u8]` (max **65,527 bytes** so total frame `payload_len` never exceeds 64 KiB / 65,536 bytes).
 
 ### `0x87` — `REQUEST_KEYFRAME` (0 bytes payload)
 Instructs the Android encoder to emit an immediate IDR keyframe (sent after decoder reset or packet discontinuity).

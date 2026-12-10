@@ -1,0 +1,11 @@
+{
+  "error": {
+    "code": "permissionDenied",
+    "category": "permission",
+    "message": "Invalid lowercase camelCase error code.",
+    "details": {},
+    "retryable": false,
+    "request_id": "req_bad_01",
+    "timestamp": "2026-12-10T10:20:00.000Z"
+  }
+}

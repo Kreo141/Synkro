@@ -1,0 +1,6 @@
+{
+  "id": "msg_bad_01",
+  "type": "BadEvent!",
+  "timestamp": "2026-12-10T10:20:00.000Z",
+  "payload": {}
+}

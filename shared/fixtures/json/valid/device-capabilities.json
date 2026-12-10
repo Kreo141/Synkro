@@ -1,0 +1,61 @@
+{
+  "updated_at": "2026-12-10T10:20:00.000Z",
+  "shizuku_active": true,
+  "shizuku_authorized": true,
+  "features": {
+    "screen_stream": {
+      "status": "available",
+      "degraded": false,
+      "details": { "backend": "shizuku_scrcpy", "supported_codecs": ["h264", "h265"] },
+      "remediation": null
+    },
+    "screen_input": {
+      "status": "available",
+      "degraded": false,
+      "details": { "can_inject_keycodes": true, "can_inject_touch": true },
+      "remediation": null
+    },
+    "notifications": {
+      "status": "available",
+      "degraded": false,
+      "details": { "can_dismiss": true, "can_reply": true },
+      "remediation": null
+    },
+    "sms": {
+      "status": "available",
+      "degraded": true,
+      "details": { "can_read": true, "can_send": true, "can_delete": false, "can_mark_read": false },
+      "remediation": "Deleting or marking SMS read requires the Default SMS App role."
+    },
+    "commands": {
+      "status": "available",
+      "degraded": false,
+      "details": { "readonly_enabled": true, "mutating_enabled": false, "arbitrary_shell_enabled": false },
+      "remediation": null
+    },
+    "location": {
+      "status": "available",
+      "degraded": false,
+      "details": { "engine": "framework_location_manager", "background_granted": true },
+      "remediation": null
+    },
+    "files": {
+      "status": "available",
+      "degraded": false,
+      "details": { "access_mode": "all_files", "restricted_paths": ["/Android/data", "/Android/obb"] },
+      "remediation": null
+    },
+    "connectivity": {
+      "status": "available",
+      "degraded": false,
+      "details": { "radio_toggle_enabled": false },
+      "remediation": null
+    },
+    "battery": {
+      "status": "available",
+      "degraded": false,
+      "details": { "alerts_supported": true },
+      "remediation": null
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "items": [
+    {
+      "key": "0|org.thoughtcrime.securesms|42|null|10234",
+      "package_name": "org.thoughtcrime.securesms",
+      "app_name": "Signal",
+      "title": "Alex",
+      "text": "Are we still on for 7 PM?",
+      "big_text": "Are we still on for 7 PM? Let me know if you need a ride.",
+      "sub_text": null,
+      "group_key": "signal_messages",
+      "category": "msg",
+      "posted_at": "2026-12-10T10:19:45.000Z",
+      "is_clearable": true,
+      "is_ongoing": false,
+      "is_redacted_sensitive": false,
+      "actions": [
+        {
+          "action_id": "reply_0",
+          "title": "Reply",
+          "supports_reply": true,
+          "reply_placeholder": "Message Alex"
+        },
+        {
+          "action_id": "mark_read_1",
+          "title": "Mark as read",
+          "supports_reply": false,
+          "reply_placeholder": null
+        }
+      ]
+    }
+  ]
+}

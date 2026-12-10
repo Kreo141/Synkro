@@ -1,0 +1,4 @@
+{
+  "reason": "buffer_overflow",
+  "domains": ["notifications", "sms", "battery", "connectivity", "capabilities"]
+}

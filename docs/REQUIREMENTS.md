@@ -34,7 +34,7 @@ Each requirement specifies testable acceptance criteria and applicable privilege
 | **FR-NTF-01** | P0 | Authorized | Retrieve all active notifications on connect (`GET /api/v1/notifications`), including package name, app label, title, body, timestamp, group key, clearable flag, and available actions. | Active notifications match Android's shade within 1s of connection; app icons are cached and served efficiently. |
 | **FR-NTF-02** | P0 | Authorized | Push real-time `notification.posted`, `notification.updated`, and `notification.removed` events over WebSocket. | New or dismissed notifications on the phone reflect on desktop within 1s over Tailscale P2P. |
 | **FR-NTF-03** | P0 | Authorized | Dismiss individual clearable notifications (`DELETE /api/v1/notifications/{key}`) and optionally dismiss all clearable notifications. | Dismissing on desktop removes the notification from Android's shade and broadcasts `notification.removed`. Non-clearable items return `409 NOTIFICATION_NOT_CLEARABLE`. |
-| **FR-NTF-04** | P1 | Authorized | Support direct inline replies (`RemoteInput`) and non-activity notification action buttons (`POST /api/v1/notifications/{key}/actions/{actionId}`). | Replying to an SMS/WhatsApp/Signal notification with `RemoteInput` delivers the reply successfully and confirms via HTTP 200. |
+| **FR-NTF-04** | P1 | Authorized | Support direct inline replies (`RemoteInput`) and non-activity notification action buttons (`POST /api/v1/notifications/{key}/actions/{actionId}`). | Replying to an SMS/WhatsApp/Signal notification with `RemoteInput` delivers the reply successfully and confirms via HTTP 204. |
 
 ### 2.3 SMS Management (FR-SMS)
 

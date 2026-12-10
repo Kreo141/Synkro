@@ -70,6 +70,8 @@ paths:
           $ref: "#/components/responses/ErrorResponse"
         "403":
           $ref: "#/components/responses/ErrorResponse"
+        "408":
+          $ref: "#/components/responses/ErrorResponse"
         "410":
           $ref: "#/components/responses/ErrorResponse"
         "429":
@@ -149,7 +151,7 @@ paths:
     post:
       tags: [Auth]
       operationId: revokeClient
-      summary: Revoke current client credentials and terminate active sessions
+      summary: Self-revoke current authenticated client credentials and terminate active sessions
       responses:
         "204":
           description: Revoked
@@ -208,7 +210,11 @@ paths:
                 $ref: "../schemas/stream.schema.json#/$defs/StreamSessionResponse"
         "403":
           $ref: "#/components/responses/ErrorResponse"
+        "408":
+          $ref: "#/components/responses/ErrorResponse"
         "409":
+          $ref: "#/components/responses/ErrorResponse"
+        "501":
           $ref: "#/components/responses/ErrorResponse"
         "503":
           $ref: "#/components/responses/ErrorResponse"
@@ -380,7 +386,7 @@ paths:
             schema:
               $ref: "../schemas/notification.schema.json#/$defs/NotificationActionRequest"
       responses:
-        "200":
+        "204":
           description: Action invoked
         "404":
           $ref: "#/components/responses/ErrorResponse"
@@ -610,7 +616,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "../schemas/location.schema.json#/$defs/LocationConfig"
+              $ref: "../schemas/location.schema.json#/$defs/UpdateLocationConfigRequest"
       responses:
         "200":
           description: Updated config
@@ -625,7 +631,7 @@ paths:
     get:
       tags: [Location]
       operationId: getLocationHistory
-      summary: Retrieve recent stored location fixes
+      summary: Retrieve paginated recent stored location fixes
       parameters:
         - name: since
           in: query
@@ -633,6 +639,7 @@ paths:
             type: string
             format: date-time
         - $ref: "#/components/parameters/LimitParam"
+        - $ref: "#/components/parameters/CursorParam"
       responses:
         "200":
           description: Location history
@@ -827,7 +834,11 @@ paths:
               schema:
                 type: string
                 format: binary
+        "403":
+          $ref: "#/components/responses/ErrorResponse"
         "404":
+          $ref: "#/components/responses/ErrorResponse"
+        "416":
           $ref: "#/components/responses/ErrorResponse"
 
   /files/uploads:

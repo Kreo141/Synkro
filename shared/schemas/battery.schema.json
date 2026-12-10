@@ -19,6 +19,7 @@
     },
     "BatteryConfig": {
       "type": "object",
+      "description": "Battery alert thresholds and Synkro power-saving policy. Invariant: critical_threshold_percent MUST be strictly less than low_threshold_percent.",
       "required": ["low_threshold_percent", "critical_threshold_percent", "high_temp_celsius", "local_notification_enabled", "synkro_power_save"],
       "properties": {
         "low_threshold_percent": { "type": "integer", "minimum": 5, "maximum": 50 },

@@ -1,0 +1,19 @@
+{
+  "device_id": "dev_01j9x7f2k9p2q8r4s6t8v0w2y4",
+  "device_name": "Pixel 9 Pro",
+  "manufacturer": "Google",
+  "model": "Pixel 9 Pro",
+  "android_release": "15",
+  "api_level": 35,
+  "display": {
+    "width_px": 1080,
+    "height_px": 2400,
+    "density_dpi": 420,
+    "refresh_rate_hz": 120.0,
+    "rotation_deg": 0
+  },
+  "uptime_seconds": 86412,
+  "server_version": "0.1.0",
+  "contract_version": "1.0.0",
+  "timestamp": "2026-12-10T10:20:00.000Z"
+}

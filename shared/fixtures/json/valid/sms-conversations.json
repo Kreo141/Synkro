@@ -1,0 +1,15 @@
+{
+  "items": [
+    {
+      "thread_id": "17",
+      "addresses": ["+15550109988"],
+      "contact_name": "Alex Chen",
+      "snippet": "On my way!",
+      "unread_count": 1,
+      "message_count": 48,
+      "last_message_at": "2026-12-10T10:15:00.000Z"
+    }
+  ],
+  "next_cursor": "eyJvZmZzZXQiOjUwfQ",
+  "has_more": true
+}

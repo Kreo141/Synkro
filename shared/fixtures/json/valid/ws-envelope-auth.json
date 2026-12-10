@@ -1,0 +1,14 @@
+{
+  "id": "msg_01j9x7k0a1b2c3d4e5f6g7h8j9",
+  "type": "auth",
+  "seq": null,
+  "timestamp": "2026-12-10T10:20:00.000Z",
+  "correlation_id": null,
+  "payload": {
+    "access_token": "eyJhbGciOiJFUzI1NiJ9.payload.sig",
+    "client_version": "0.1.0",
+    "protocol_version": "1.0.0",
+    "resume_from_seq": 1042,
+    "subscriptions": ["notifications", "sms", "battery", "location", "connectivity", "commands", "stream", "capabilities"]
+  }
+}

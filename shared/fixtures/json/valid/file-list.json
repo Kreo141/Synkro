@@ -1,0 +1,21 @@
+{
+  "root_id": "primary_shared",
+  "path": "/Download",
+  "items": [
+    {
+      "root_id": "primary_shared",
+      "path": "/Download/report.pdf",
+      "name": "report.pdf",
+      "type": "file",
+      "size_bytes": 245760,
+      "mime_type": "application/pdf",
+      "modified_at": "2026-12-10T09:00:00.000Z",
+      "readable": true,
+      "writable": true,
+      "os_restricted": false,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "next_cursor": null,
+  "has_more": false
+}

@@ -1,0 +1,23 @@
+{
+  "policy": {
+    "readonly_enabled": true,
+    "mutating_enabled": false,
+    "arbitrary_shell_enabled": false
+  },
+  "templates": [
+    {
+      "template_id": "logcat_tail",
+      "name": "Stream Logcat",
+      "description": "Tail Android system logs via Shizuku uid 2000",
+      "privilege": "shizuku",
+      "risk_tier": "readonly",
+      "allowed_now": true,
+      "args_schema": {
+        "type": "object",
+        "properties": {
+          "lines": { "type": "integer", "minimum": 1, "maximum": 5000 }
+        }
+      }
+    }
+  ]
+}

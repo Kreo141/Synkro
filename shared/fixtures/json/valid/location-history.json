@@ -1,0 +1,17 @@
+{
+  "items": [
+    {
+      "latitude": 37.7749,
+      "longitude": -122.4194,
+      "accuracy_meters": 8.5,
+      "altitude_meters": 16.2,
+      "speed_mps": 0.0,
+      "bearing_deg": null,
+      "provider": "gps",
+      "is_mock": false,
+      "acquired_at": "2026-12-10T10:20:00.000Z"
+    }
+  ],
+  "next_cursor": "eyJ0cyI6MTc2NTM2MjAwMH0",
+  "has_more": true
+}

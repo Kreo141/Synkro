@@ -1,0 +1,9 @@
+{
+  "mode": "template",
+  "template_id": "logcat_tail",
+  "template_args": { "lines": 200 },
+  "command": null,
+  "timeout_ms": 30000,
+  "max_output_bytes": 1048576,
+  "stream_output": true
+}

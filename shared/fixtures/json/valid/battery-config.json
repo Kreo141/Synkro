@@ -1,0 +1,12 @@
+{
+  "low_threshold_percent": 20,
+  "critical_threshold_percent": 10,
+  "high_temp_celsius": 42.0,
+  "local_notification_enabled": true,
+  "synkro_power_save": {
+    "enabled": true,
+    "cap_stream_fps": 15,
+    "cap_stream_max_dimension": 720,
+    "pause_periodic_location": true
+  }
+}

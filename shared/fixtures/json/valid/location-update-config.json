@@ -1,0 +1,5 @@
+{
+  "enabled": true,
+  "interval_seconds": 300,
+  "accuracy": "balanced"
+}

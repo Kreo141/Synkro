@@ -37,11 +37,11 @@
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Public | Minimal server liveness (`status`, `contract_version`, `server_version`, `device_id`). No PII or device details. |
-| `POST` | `/auth/pair` | Pairing Code | Complete out-of-band pairing using active `pairing_code` + client Ed25519 public key. Blocks briefly for owner approval on-device or returns `202` if async approval enabled; returns `client_id`, `access_token`, `refresh_token`. |
+| `POST` | `/auth/pair` | Pairing Code | Complete out-of-band pairing using active `pairing_code` + client Ed25519 public key. Blocks (long-poll up to 60s) awaiting on-device owner approval; returns `201 Created` (`client_id`, `access_token`, `refresh_token`), `403 PAIRING_REJECTED` on deny, or `408 PAIRING_TIMEOUT` if unanswered. |
 | `POST` | `/auth/token` | Refresh Token | Rotate `refresh_token` and issue a fresh `access_token` (1h TTL). |
 | `POST` | `/auth/challenge` | Client ID | Request 32-byte random challenge nonce (60s TTL) for offline Ed25519 re-authentication. |
 | `POST` | `/auth/verify` | Ed25519 Sig | Verify signed challenge nonce; returns fresh `access_token` + `refresh_token`. |
-| `POST` | `/auth/revoke` | Bearer | Revoke current client session (or specific `client_id` if permitted) and close active sockets. |
+| `POST` | `/auth/revoke` | Bearer | Self-revoke the currently authenticated client session (no request body) and close its active sockets. Revoking *other* paired clients is an on-device-only owner action. |
 
 ### 2.2 Device Status & Capabilities
 
@@ -54,8 +54,8 @@
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/stream/sessions` | Bearer | Negotiate a screen stream session (`preferred_backend`, `codec`, `max_dimension`, `max_fps`, `bitrate_bps`, `turn_screen_off`, `input_enabled`). Returns `201 Created` (Shizuku ready immediately) or `202 Accepted` (`state: "awaiting_device_consent"` for MediaProjection) with `session_id`, `stream_port` (`8444`), single-use `stream_token` (30s TTL), and negotiated parameters. |
-| `GET` | `/stream/sessions/{sessionId}` | Bearer | Inspect active stream session state, negotiated codec/resolution, and live server-side frame stats. |
+| `POST` | `/stream/sessions` | Bearer | Negotiate a screen stream session (`preferred_backend`, `codec`, `max_dimension`, `max_fps`, `bitrate_bps`, `turn_screen_off`, `input_enabled`). Returns `201 Created` (Shizuku ready immediately) with a single-use unpadded base64url `stream_token` (43 chars → 32 bytes, 30s TTL), OR `202 Accepted` (`state: "awaiting_device_consent"`, `stream_token: null`) for MediaProjection fallback; once WS `stream.state_changed` reports `"ready"`, the client calls `GET /stream/sessions/{sessionId}` to retrieve the freshly minted 30s `stream_token`. |
+| `GET` | `/stream/sessions/{sessionId}` | Bearer | Inspect active stream session state, negotiated codec/resolution, and live server-side frame stats. When called immediately after an `awaiting_device_consent` session transitions to `"ready"`, returns the newly minted single-use `stream_token` once (30s TTL from approval). |
 | `PATCH` | `/stream/sessions/{sessionId}` | Bearer | Dynamically adjust `max_dimension`, `max_fps`, `bitrate_bps`, or `turn_screen_off` without tearing down the session. |
 | `POST` | `/stream/sessions/{sessionId}/keyframe` | Bearer | Request an immediate IDR video keyframe. |
 | `DELETE` | `/stream/sessions/{sessionId}` | Bearer | Terminate stream session, release encoder/display resources, restore physical screen power if turned off. |
@@ -64,11 +64,11 @@
 
 | Method | Path | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/notifications` | Bearer | List currently active notifications (`?include_ongoing=true&include_icons=false`). |
+| `GET` | `/notifications` | Bearer | List currently active notifications (`?include_ongoing=true`). App icons are fetched separately via `GET /notifications/icons/{packageName}`. |
 | `GET` | `/notifications/icons/{packageName}` | Bearer | Fetch cached PNG app icon (`image/png`, `Cache-Control: max-age=86400`, `ETag`). |
 | `DELETE` | `/notifications/{notificationKey}` | Bearer | Dismiss a single clearable notification (`notificationKey` URL-encoded). Returns `409 NOTIFICATION_NOT_CLEARABLE` if ongoing/locked. |
 | `DELETE` | `/notifications` | Bearer | Dismiss all clearable notifications (`?confirm=true`). |
-| `POST` | `/notifications/{notificationKey}/actions/{actionId}` | Bearer | Invoke a notification action button or `RemoteInput` direct reply (`{ "reply_text": "..." }`). |
+| `POST` | `/notifications/{notificationKey}/actions/{actionId}` | Bearer | Invoke a notification action button or `RemoteInput` direct reply (`{ "reply_text": "..." }`). Returns `204 No Content` on success. |
 
 ### 2.5 SMS Management
 
@@ -94,8 +94,8 @@
 | :--- | :--- | :--- | :--- |
 | `GET` | `/location/current` | Bearer | Request an on-demand location fix (`?accuracy=balanced|high_accuracy&timeout_ms=15000&max_age_ms=60000`). Returns `LocationFix` or `503 LOCATION_DISABLED`. |
 | `GET` | `/location/config` | Bearer | Read current periodic location monitoring state and active provider (`framework_location_manager` or `gms_fused`). |
-| `PUT` | `/location/config` | Bearer | Update periodic tracking (`{ "enabled": true, "interval_seconds": 300, "accuracy": "balanced" }`). Enabling activates the visible Android `location` foreground service; disabling stops it immediately. |
-| `GET` | `/location/history` | Bearer | Retrieve recent locally stored fixes (`?since=<rfc3339>&limit=200`). |
+| `PUT` | `/location/config` | Bearer | Update periodic tracking (`UpdateLocationConfigRequest`: `{ "enabled": true, "interval_seconds": 300, "accuracy": "balanced" }`). Enabling activates the visible Android `location` foreground service; disabling stops it immediately. Returns full `LocationConfig`. |
+| `GET` | `/location/history` | Bearer | Retrieve paginated recent locally stored fixes (`?since=<rfc3339>&limit=50&cursor=...`). |
 
 ### 2.8 Remote File Management (Resumable Transfers)
 
@@ -110,7 +110,7 @@
 | `GET` | `/files/download` | Bearer | Stream file bytes (`?root_id=...&path=...`). Supports RFC 9110 `Range: bytes=<start>-<end>` (`206 Partial Content`), `Accept-Ranges: bytes`, `ETag`, and `X-Synkro-File-Size`. |
 | `POST` | `/files/uploads` | Bearer | Initiate resumable upload session (`{ "root_id": "...", "path": "/Download/video.mp4", "total_size": 1073741824, "sha256": "...", "overwrite": false }`). Returns `upload_id`, `chunk_size_bytes` (default 1 MiB), `offset: 0`, `expires_at`. |
 | `GET` | `/files/uploads/{uploadId}` | Bearer | Query current acknowledged `offset` to resume an interrupted upload. |
-| `PATCH` | `/files/uploads/{uploadId}` | Bearer | Upload raw binary chunk (`Content-Type: application/octet-stream`, headers `X-Upload-Offset: <bytes>` and optional `X-Chunk-Sha256: <hex>`). Returns `{ "upload_id", "offset", "remaining_bytes" }`. Returns `409 UPLOAD_OFFSET_MISMATCH` if out of sync. |
+| `PATCH` | `/files/uploads/{uploadId}` | Bearer | Upload raw binary chunk (`Content-Type: application/octet-stream`, headers `X-Upload-Offset: <bytes>` and optional `X-Chunk-Sha256: <hex>`). Returns updated `UploadSession` (`upload_id`, `offset`, `remaining_bytes`, etc.). Returns `409 UPLOAD_OFFSET_MISMATCH` if out of sync. |
 | `POST` | `/files/uploads/{uploadId}/complete` | Bearer | Finalize upload, verify full-file SHA-256 against declared digest, atomically move staging file to target path, and trigger MediaStore scan. |
 | `DELETE` | `/files/uploads/{uploadId}` | Bearer | Abort upload and delete temporary staging file. |
 
@@ -122,7 +122,7 @@
 | `POST` | `/connectivity/radio` | Bearer | Optional privileged radio toggle (`{ "radio": "wifi"|"mobile_data", "enabled": true|false, "force": false }`). Requires Shizuku + explicit on-device opt-in; rejects disabling the sole active radio unless `force: true`. |
 | `GET` | `/battery` | Bearer | Current battery telemetry (level, charging, plug source, temperature °C, voltage mV, health, power save mode). |
 | `GET` | `/battery/config` | Bearer | Get battery alert thresholds and Synkro power-saving automation policy. |
-| `PUT` | `/battery/config` | Bearer | Configure `low_threshold_percent`, `critical_threshold_percent`, `high_temp_celsius`, `local_notification_enabled`, and `synkro_power_save` rules. |
+| `PUT` | `/battery/config` | Bearer | Configure `low_threshold_percent`, `critical_threshold_percent` (must satisfy `critical_threshold_percent < low_threshold_percent`, else `400 VALIDATION_ERROR`), `high_temp_celsius`, `local_notification_enabled`, and `synkro_power_save` rules. |
 
 ---
 
@@ -130,7 +130,7 @@
 
 - **Cursor Pagination:** All list endpoints (`sms/conversations`, `sms/.../messages`, `files`, `location/history`) return `{ "items": [...], "next_cursor": "<opaque-string|null>", "has_more": true|false }`. Cursors are opaque base64url strings; clients must never parse them.
 - **Rate Limits:**
-  - `POST /auth/pair`: Max 5 failed attempts per 15 minutes → `429 RATE_LIMITED` + temporary pairing lock.
+  - `POST /auth/pair`: Max 5 failed attempts per 15 minutes → `429 PAIRING_LOCKED` + temporary pairing lock.
   - `POST /sms/send`: Default safety cap of 20 SMS/minute (configurable on-device) to prevent runaway client loops.
   - `POST /commands/execute`: Max 4 concurrent commands.
   - `POST /stream/sessions`: Max 1 active screen stream session at a time (new session either returns `409 STREAM_SESSION_ACTIVE` or replaces existing if `replace_existing: true`).

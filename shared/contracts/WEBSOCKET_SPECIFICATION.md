@@ -115,22 +115,22 @@ Every WebSocket text frame is a UTF-8 JSON object matching `websocket-envelope.s
 | `sync.required` | *(always)* | `{ "reason": "buffer_overflow" \| "server_restarted", "domains": ["notifications", "sms", "battery", "connectivity", "capabilities"] }`. |
 | `capability.changed` | `capabilities` | Full `CapabilitiesSnapshot` when Shizuku binds/dies, a permission is granted/revoked, or owner toggles a master switch. |
 | `server.shutting_down` | *(always)* | `{ "reason": "owner_kill_switch" \| "os_shutdown" \| "update", "reconnect_after_ms": null \| 5000 }`. |
-| `error` | *(always)* | Standard `ErrorEnvelope` object (e.g., invalid message, token expiring soon). |
+| `error` | *(always)* | Standard `ErrorBody` object directly (no outer `"error"` wrapper; see `common.schema.json#/$defs/ErrorBody`). |
 
 ### 4.2 Domain Events
 | `type` | Topic | Payload Schema Reference | Trigger |
 | :--- | :--- | :--- | :--- |
 | `notification.posted` | `notifications` | `NotificationItem` | New notification posted on Android. |
 | `notification.updated` | `notifications` | `NotificationItem` | Existing notification updated in place (same `key`). |
-| `notification.removed` | `notifications` | `{ "key": "...", "reason": "user_dismissed" \| "remote_dismissed" \| "app_canceled" \| "timeout" }` | Notification dismissed or cleared. |
+| `notification.removed` | `notifications` | `{ "key": "...", "reason": "user_dismissed" \| "remote_dismissed" \| "app_canceled" \| "timeout" \| "other" }` | Notification dismissed or cleared. |
 | `sms.received` | `sms` | `SmsMessage` | New incoming SMS intercepted via `SMS_RECEIVED` / `ContentObserver`. |
 | `sms.status_updated` | `sms` | `{ "message_id", "client_message_id", "status": "queued"\|"sent"\|"delivered"\|"failed", "error_code": null \| "..." }` | Carrier `SENT` or `DELIVERED` broadcast received. |
 | `command.output` | `commands` | `{ "command_id", "stream": "stdout"\|"stderr", "chunk": "<utf8>", "offset_bytes": 1024, "truncated": false }` | Real-time output chunk from running command (`logcat`, etc.). |
 | `command.completed` | `commands` | `{ "command_id", "exit_code": 0, "status": "completed"\|"timed_out"\|"canceled"\|"failed", "duration_ms": 412, "truncated": false }` | Command execution finished. |
 | `location.updated` | `location` | `LocationFix` | Periodic or on-demand location fix acquired. |
-| `location.state_changed` | `location` | `{ "enabled": false, "reason": "paused_by_owner_notification" \| "gps_disabled" \| "permission_revoked" }` | Tracking state changed on-device. |
+| `location.state_changed` | `location` | `{ "enabled": false, "reason": "updated_by_client" \| "paused_by_owner_notification" \| "gps_disabled" \| "permission_revoked" \| "battery_saver_paused" }` | Tracking state changed on-device. |
 | `battery.changed` | `battery` | `BatteryStatus` | Battery percentage (≥1% delta), charging state, plug source, or power-save mode changed. |
-| `battery.alert` | `battery` | `{ "alert_type": "low"\|"critical"\|"high_temperature", "level_percent": 10, "temperature_c": 34.2, "power_save_applied": true }` | Configured threshold crossed. |
+| `battery.alert` | `battery` | `{ "alert_type": "low"\|"critical"\|"high_temperature"\|"recovered", "level_percent": 10, "temperature_c": 34.2, "power_save_applied": true, "triggered_at": "..." }` | Configured threshold crossed or recovered. |
 | `connectivity.changed` | `connectivity` | `ConnectivityStatus` | Network switched (Wi-Fi/Cellular), Tailscale TUN state or IP changed. |
 | `stream.state_changed` | `stream` | `{ "session_id", "state": "awaiting_device_consent"\|"ready"\|"streaming"\|"stopped"\|"failed", "reason": null \| "...", "backend": "shizuku_scrcpy"\|"media_projection" }` | Stream lifecycle transition (critical for `MediaProjection` consent notification!). |
 

@@ -1,0 +1,10 @@
+{
+  "preferred_backend": "auto",
+  "codec": "h264",
+  "max_dimension": 1280,
+  "max_fps": 60,
+  "bitrate_bps": 6000000,
+  "turn_screen_off": true,
+  "input_enabled": true,
+  "replace_existing": true
+}

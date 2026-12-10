@@ -1,6 +1,6 @@
 # Synkro — Standardized Error Handling Specification
 
-All HTTP REST error responses and WebSocket `error` event payloads MUST conform to a single canonical JSON envelope defined in [`../schemas/common.schema.json`](../schemas/common.schema.json).
+All HTTP REST error responses MUST conform to the canonical `ErrorEnvelope` (`{ "error": ErrorBody }`) defined in [`../schemas/common.schema.json`](../schemas/common.schema.json). WebSocket `error` events place `ErrorBody` directly inside the envelope's `payload` field (avoiding double nesting).
 
 ---
 
@@ -51,6 +51,7 @@ All HTTP REST error responses and WebSocket `error` event payloads MUST conform 
 | `PAIRING_CODE_INVALID` | 401 | No | Incorrect pairing code. |
 | `PAIRING_CODE_EXPIRED` | 410 | No | Pairing window timed out (5m TTL). |
 | `PAIRING_REJECTED` | 403 | No | Device owner tapped "Deny" on the pairing approval dialog. |
+| `PAIRING_TIMEOUT` | 408 | Yes | Device owner did not respond to the pairing approval dialog within 60 seconds. |
 | `PAIRING_LOCKED` | 429 | Yes *(after cooldown)* | Too many failed pairing attempts (5 max). |
 
 ### 2.2 Permissions, Privileges & Policy (`category: "permission" | "privilege" | "platform_limit"`)

@@ -1,0 +1,24 @@
+{
+  "online": true,
+  "active_transport": "wifi",
+  "wifi": {
+    "connected": true,
+    "ssid": "HomeWiFi-5G",
+    "rssi_dbm": -54,
+    "link_speed_mbps": 866,
+    "local_ip": "192.168.1.42"
+  },
+  "cellular": {
+    "connected": true,
+    "network_type": "5g",
+    "carrier_name": "ExampleTel",
+    "is_metered": true
+  },
+  "tailscale": {
+    "vpn_active": true,
+    "tailscale_ip": "100.88.12.34",
+    "interface_name": "tun0"
+  },
+  "battery_optimization_exempt": true,
+  "updated_at": "2026-12-10T10:20:00.000Z"
+}

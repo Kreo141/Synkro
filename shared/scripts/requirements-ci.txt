@@ -1,0 +1,5 @@
+# Pinned CI dependencies for strict OpenAPI 3.1 & JSON Schema Draft 2020-12 validation
+PyYAML==6.0.2
+jsonschema[format-nongpl]==4.23.0
+referencing==0.35.1
+openapi-spec-validator==0.7.1

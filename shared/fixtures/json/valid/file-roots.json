@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "root_id": "primary_shared",
+      "label": "Internal Shared Storage",
+      "access_mode": "all_files",
+      "writable": true,
+      "total_bytes": 128000000000,
+      "free_bytes": 54321000000,
+      "restricted_paths": ["/Android/data", "/Android/obb"]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "enabled": true,
+  "interval_seconds": 300,
+  "accuracy": "balanced",
+  "active_engine": "framework_location_manager",
+  "paused_by_owner": false
+}

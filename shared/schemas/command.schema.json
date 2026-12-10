@@ -42,13 +42,39 @@
       "required": ["mode"],
       "properties": {
         "mode": { "type": "string", "enum": ["template", "shell"] },
-        "template_id": { "type": ["string", "null"] },
+        "template_id": { "type": ["string", "null"], "minLength": 1 },
         "template_args": { "type": "object", "additionalProperties": true },
-        "command": { "type": ["string", "null"], "maxLength": 2048 },
+        "command": { "type": ["string", "null"], "minLength": 1, "maxLength": 2048 },
         "timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 300000, "default": 30000 },
         "max_output_bytes": { "type": "integer", "minimum": 1024, "maximum": 4194304, "default": 1048576 },
         "stream_output": { "type": "boolean", "default": false }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "mode": { "const": "template" } },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["template_id"],
+            "properties": {
+              "template_id": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "mode": { "const": "shell" } },
+            "required": ["mode"]
+          },
+          "then": {
+            "required": ["command"],
+            "properties": {
+              "command": { "type": "string", "minLength": 1, "maxLength": 2048 }
+            }
+          }
+        }
+      ]
     },
     "CommandJob": {
       "type": "object",

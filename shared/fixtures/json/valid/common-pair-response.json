@@ -1,0 +1,9 @@
+{
+  "device_id": "dev_01j9x7f2k9p2q8r4s6t8v0w2y4",
+  "device_name": "Pixel 9 Pro",
+  "client_id": "cli_01j9x7g4m1n3p5q7r9s1t3v5w7",
+  "access_token": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbGlfMDEifQ.sig",
+  "refresh_token": "rt_9f8e7d6c5b4a3210fedcba9876543210",
+  "expires_in_seconds": 3600,
+  "spki_sha256": "sha256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+}

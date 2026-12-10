@@ -1,0 +1,6 @@
+{
+  "client_message_id": "not-a-valid-uuid",
+  "recipient": "+15550109988",
+  "body": "Hello",
+  "subscription_id": 1
+}

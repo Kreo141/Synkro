@@ -22,9 +22,18 @@
         "acquired_at": { "type": "string", "format": "date-time" }
       }
     },
-    "LocationConfig": {
+    "UpdateLocationConfigRequest": {
       "type": "object",
       "required": ["enabled", "interval_seconds", "accuracy"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "interval_seconds": { "type": "integer", "enum": [60, 300, 900, 3600] },
+        "accuracy": { "$ref": "#/$defs/LocationAccuracyMode" }
+      }
+    },
+    "LocationConfig": {
+      "type": "object",
+      "required": ["enabled", "interval_seconds", "accuracy", "active_engine", "paused_by_owner"],
       "properties": {
         "enabled": { "type": "boolean" },
         "interval_seconds": { "type": "integer", "enum": [60, 300, 900, 3600] },
@@ -35,12 +44,14 @@
     },
     "LocationHistoryResponse": {
       "type": "object",
-      "required": ["items"],
+      "required": ["items", "has_more"],
       "properties": {
         "items": {
           "type": "array",
           "items": { "$ref": "#/$defs/LocationFix" }
-        }
+        },
+        "next_cursor": { "type": ["string", "null"] },
+        "has_more": { "type": "boolean" }
       }
     },
     "LocationStateEvent": {

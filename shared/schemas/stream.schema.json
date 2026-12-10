@@ -45,7 +45,7 @@
     },
     "StreamSessionResponse": {
       "type": "object",
-      "required": ["session_id", "state", "backend", "protocol", "stream_port", "codec", "width", "height", "max_fps", "bitrate_bps", "input_enabled", "created_at"],
+      "required": ["session_id", "state", "backend", "protocol", "stream_port", "codec", "width", "height", "max_fps", "bitrate_bps", "turn_screen_off", "input_enabled", "created_at"],
       "properties": {
         "session_id": { "type": "string" },
         "state": {
@@ -55,7 +55,11 @@
         "backend": { "type": "string", "enum": ["shizuku_scrcpy", "media_projection"] },
         "protocol": { "type": "string", "const": "sbsp/1" },
         "stream_port": { "type": "integer", "minimum": 1, "maximum": 65535 },
-        "stream_token": { "type": ["string", "null"], "description": "Single-use 32-byte base64url token, present only on creation" },
+        "stream_token": {
+          "type": ["string", "null"],
+          "pattern": "^[A-Za-z0-9_-]{43}$",
+          "description": "Single-use 32-byte unpadded base64url token (43 chars). Null while awaiting_device_consent or after consumption."
+        },
         "stream_token_expires_at": { "type": ["string", "null"], "format": "date-time" },
         "codec": { "$ref": "#/$defs/StreamCodec" },
         "width": { "type": "integer", "minimum": 0 },

@@ -1,0 +1,10 @@
+{
+  "level_percent": 78,
+  "is_charging": false,
+  "plug_source": "none",
+  "health": "good",
+  "temperature_c": 31.4,
+  "voltage_mv": 4120,
+  "power_save_mode": false,
+  "updated_at": "2026-12-10T10:20:00.000Z"
+}

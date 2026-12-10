@@ -1,0 +1,9 @@
+{
+  "online": true,
+  "active_transport": "bluetooth",
+  "wifi": { "connected": false },
+  "cellular": { "connected": false },
+  "tailscale": { "vpn_active": false },
+  "battery_optimization_exempt": true,
+  "updated_at": "2026-12-10T10:20:00.000Z"
+}

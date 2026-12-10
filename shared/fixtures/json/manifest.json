@@ -1,0 +1,301 @@
+{
+  "description": "Canonical positive and negative JSON test fixtures covering all 11 Synkro Draft 2020-12 schemas.",
+  "cases": [
+    {
+      "schema": "common.schema.json",
+      "pointer": "#/$defs/HealthResponse",
+      "fixture": "valid/common-health.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "common.schema.json",
+      "pointer": "#/$defs/ErrorEnvelope",
+      "fixture": "valid/common-error-envelope.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "common.schema.json",
+      "pointer": "#/$defs/PairRequest",
+      "fixture": "valid/common-pair-request.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "common.schema.json",
+      "pointer": "#/$defs/PairResponse",
+      "fixture": "valid/common-pair-response.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "common.schema.json",
+      "pointer": "#/$defs/ErrorEnvelope",
+      "fixture": "invalid/common-error-bad-code.json",
+      "expect_valid": false,
+      "expected_reason": "error.code violates UPPER_SNAKE_CASE pattern"
+    },
+    {
+      "schema": "device.schema.json",
+      "pointer": "#/$defs/DeviceStatus",
+      "fixture": "valid/device-status.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "device.schema.json",
+      "pointer": "#/$defs/CapabilitiesSnapshot",
+      "fixture": "valid/device-capabilities.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "device.schema.json",
+      "pointer": "#/$defs/DeviceStatus",
+      "fixture": "invalid/device-bad-rotation.json",
+      "expect_valid": false,
+      "expected_reason": "display.rotation_deg=45 not in [0, 90, 180, 270]"
+    },
+    {
+      "schema": "stream.schema.json",
+      "pointer": "#/$defs/CreateStreamSessionRequest",
+      "fixture": "valid/stream-create-request.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "stream.schema.json",
+      "pointer": "#/$defs/StreamSessionResponse",
+      "fixture": "valid/stream-session-response.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "stream.schema.json",
+      "pointer": "#/$defs/StreamSessionResponse",
+      "fixture": "valid/stream-awaiting-consent.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "stream.schema.json",
+      "pointer": "#/$defs/StreamSessionResponse",
+      "fixture": "invalid/stream-bad-protocol-const.json",
+      "expect_valid": false,
+      "expected_reason": "protocol='sbsp/2' violates const 'sbsp/1'"
+    },
+    {
+      "schema": "stream.schema.json",
+      "pointer": "#/$defs/StreamSessionResponse",
+      "fixture": "invalid/stream-bad-token-length.json",
+      "expect_valid": false,
+      "expected_reason": "stream_token violates 43-char unpadded base64url pattern"
+    },
+    {
+      "schema": "notification.schema.json",
+      "pointer": "#/$defs/NotificationListResponse",
+      "fixture": "valid/notification-list.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "notification.schema.json",
+      "pointer": "#/$defs/NotificationRemovedEvent",
+      "fixture": "valid/notification-removed.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "notification.schema.json",
+      "pointer": "#/$defs/NotificationItem",
+      "fixture": "invalid/notification-missing-required.json",
+      "expect_valid": false,
+      "expected_reason": "missing required property 'actions'"
+    },
+    {
+      "schema": "sms.schema.json",
+      "pointer": "#/$defs/SmsConversationListResponse",
+      "fixture": "valid/sms-conversations.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "sms.schema.json",
+      "pointer": "#/$defs/SendSmsRequest",
+      "fixture": "valid/sms-send-request.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "sms.schema.json",
+      "pointer": "#/$defs/SmsStatusEvent",
+      "fixture": "valid/sms-status-event.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "sms.schema.json",
+      "pointer": "#/$defs/SmsStatusEvent",
+      "fixture": "invalid/sms-bad-status.json",
+      "expect_valid": false,
+      "expected_reason": "status='deleted' not in SmsMessageStatus enum"
+    },
+    {
+      "schema": "sms.schema.json",
+      "pointer": "#/$defs/SendSmsRequest",
+      "fixture": "invalid/sms-bad-uuid.json",
+      "expect_valid": false,
+      "expected_reason": "client_message_id is not a valid UUID"
+    },
+    {
+      "schema": "command.schema.json",
+      "pointer": "#/$defs/CommandCatalogResponse",
+      "fixture": "valid/command-catalog.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "command.schema.json",
+      "pointer": "#/$defs/ExecuteCommandRequest",
+      "fixture": "valid/command-execute-template.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "command.schema.json",
+      "pointer": "#/$defs/CommandJob",
+      "fixture": "valid/command-job.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "command.schema.json",
+      "pointer": "#/$defs/ExecuteCommandRequest",
+      "fixture": "invalid/command-bad-timeout.json",
+      "expect_valid": false,
+      "expected_reason": "timeout_ms=999999 exceeds maximum 300000"
+    },
+    {
+      "schema": "command.schema.json",
+      "pointer": "#/$defs/ExecuteCommandRequest",
+      "fixture": "invalid/command-shell-missing-command.json",
+      "expect_valid": false,
+      "expected_reason": "mode='shell' requires non-null non-empty command via if/then"
+    },
+    {
+      "schema": "location.schema.json",
+      "pointer": "#/$defs/LocationFix",
+      "fixture": "valid/location-fix.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "location.schema.json",
+      "pointer": "#/$defs/LocationConfig",
+      "fixture": "valid/location-config.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "location.schema.json",
+      "pointer": "#/$defs/UpdateLocationConfigRequest",
+      "fixture": "valid/location-update-config.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "location.schema.json",
+      "pointer": "#/$defs/LocationHistoryResponse",
+      "fixture": "valid/location-history.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "location.schema.json",
+      "pointer": "#/$defs/LocationFix",
+      "fixture": "invalid/location-bad-latitude.json",
+      "expect_valid": false,
+      "expected_reason": "latitude=123.45 exceeds maximum 90"
+    },
+    {
+      "schema": "file.schema.json",
+      "pointer": "#/$defs/StorageRootListResponse",
+      "fixture": "valid/file-roots.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "file.schema.json",
+      "pointer": "#/$defs/FileListResponse",
+      "fixture": "valid/file-list.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "file.schema.json",
+      "pointer": "#/$defs/InitUploadRequest",
+      "fixture": "valid/file-upload-init.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "file.schema.json",
+      "pointer": "#/$defs/InitUploadRequest",
+      "fixture": "invalid/file-bad-sha256.json",
+      "expect_valid": false,
+      "expected_reason": "sha256 violates 64-char lowercase hex pattern"
+    },
+    {
+      "schema": "battery.schema.json",
+      "pointer": "#/$defs/BatteryStatus",
+      "fixture": "valid/battery-status.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "battery.schema.json",
+      "pointer": "#/$defs/BatteryConfig",
+      "fixture": "valid/battery-config.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "battery.schema.json",
+      "pointer": "#/$defs/BatteryStatus",
+      "fixture": "invalid/battery-level-out-of-range.json",
+      "expect_valid": false,
+      "expected_reason": "level_percent=105 exceeds maximum 100"
+    },
+    {
+      "schema": "connectivity.schema.json",
+      "pointer": "#/$defs/ConnectivityStatus",
+      "fixture": "valid/connectivity-status.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "connectivity.schema.json",
+      "pointer": "#/$defs/RadioToggleRequest",
+      "fixture": "valid/connectivity-radio-toggle.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "connectivity.schema.json",
+      "pointer": "#/$defs/ConnectivityStatus",
+      "fixture": "invalid/connectivity-bad-transport.json",
+      "expect_valid": false,
+      "expected_reason": "active_transport='bluetooth' not in allowed enum"
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": null,
+      "fixture": "valid/ws-envelope-auth.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": "#/$defs/WsAuthPayload",
+      "fixture": "valid/ws-auth-payload.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": "#/$defs/WsAuthOkPayload",
+      "fixture": "valid/ws-auth-ok-payload.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": "#/$defs/WsSyncRequiredPayload",
+      "fixture": "valid/ws-sync-required.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": "#/$defs/WsServerShuttingDownPayload",
+      "fixture": "valid/ws-server-shutting-down.json",
+      "expect_valid": true
+    },
+    {
+      "schema": "websocket-envelope.schema.json",
+      "pointer": null,
+      "fixture": "invalid/ws-envelope-bad-type.json",
+      "expect_valid": false,
+      "expected_reason": "type='BadEvent!' violates dot-delimited lowercase pattern"
+    }
+  ]
+}

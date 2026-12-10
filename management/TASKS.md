@@ -12,16 +12,17 @@ Each task is sized for a single focused agent session (**XS**: 1 file, **S**: 1�
 - **Owner:** Shared / Architect · **Scope:** M (3–5 files) · **Dependencies:** None
 - **Description:** Configure automated validation scripts to lint `shared/contracts/openapi.yaml` and validate all `shared/schemas/*.schema.json` against canonical positive and negative JSON test fixtures.
 - **Acceptance Criteria:**
-  - [ ] OpenAPI 3.1 document parses with zero errors or unresolved `$ref` pointers.
-  - [ ] Every schema in `shared/schemas/` has at least one valid and one invalid fixture validated in CI.
-  - [ ] Golden binary fixtures exist for `SBSP/1` Hello, `VIDEO_CONFIG`, `VIDEO_FRAME`, `INPUT_TOUCH`, and `INPUT_KEY` frames.
+  - [x] OpenAPI 3.1 document parses with zero errors or unresolved `$ref` pointers.
+  - [x] Every schema in `shared/schemas/` has at least one valid and one invalid fixture validated in CI.
+  - [x] Golden binary fixtures exist for `SBSP/1` Hello, `VIDEO_CONFIG`, `VIDEO_FRAME`, `INPUT_TOUCH`, and `INPUT_KEY` frames.
 - **Verification:**
-  - [ ] Validation script exits 0 across all schemas and OpenAPI spec.
-- **Files Likely Touched:** `shared/fixtures/*.json`, `shared/fixtures/*.bin`, `.github/workflows/contracts.yml`
+  - [x] Validation script exits 0 across all schemas and OpenAPI spec (`python3 shared/scripts/validate_contracts.py`).
+- **Files Likely Touched:** `shared/scripts/validate_contracts.py`, `shared/scripts/generate_sbsp_fixtures.py`, `shared/scripts/requirements-ci.txt`, `shared/fixtures/json/**`, `shared/fixtures/sbsp/**`, `.github/workflows/contracts.yml`
 
 ### Checkpoint M0: Contract Freeze Gate
-- [ ] All ADRs in `management/DECISIONS.md` reviewed and approved by project owner.
-- [ ] `X-01` passes green; repository tagged `contracts-v1.0.0`.
+- [x] All ADRs in `management/DECISIONS.md` reviewed and approved by project owner.
+- [x] Contract ambiguities resolved and `X-01` validation suite passes green (`python3 shared/scripts/validate_contracts.py`).
+- [x] Commit and tag repository `contracts-v1.0.0` (unlocks Phase 3A Server & Phase 3B Client parallel tracks).
 
 ---
 

@@ -1,0 +1,5 @@
+{
+  "mode": "template",
+  "template_id": "logcat_tail",
+  "timeout_ms": 999999
+}

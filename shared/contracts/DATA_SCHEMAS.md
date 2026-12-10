@@ -8,17 +8,17 @@ All shared JSON structures are canonically defined as **JSON Schema Draft 2020-1
 
 | Schema File | Primary Types Defined | Used By |
 | :--- | :--- | :--- |
-| [`common.schema.json`](../schemas/common.schema.json) | `ErrorEnvelope`, `ErrorBody`, `PaginationMeta`, `HealthResponse`, `PairRequest`, `PairResponse`, `TokenRefreshRequest`, `TokenRefreshResponse`, `ChallengeResponse`, `VerifyChallengeRequest` | All REST endpoints, WS `error` |
+| [`common.schema.json`](../schemas/common.schema.json) | `ErrorEnvelope`, `ErrorBody`, `HealthResponse`, `PairRequest`, `PairResponse`, `TokenRefreshRequest`, `TokenRefreshResponse`, `ChallengeResponse`, `VerifyChallengeRequest` | All REST endpoints, WS `error` (`ErrorBody`) |
 | [`device.schema.json`](../schemas/device.schema.json) | `DeviceStatus`, `DisplayMetrics`, `CapabilitiesSnapshot`, `CapabilityEntry`, `FeatureStatus` | `GET /device/status`, `GET /capabilities`, WS `capability.changed` |
 | [`stream.schema.json`](../schemas/stream.schema.json) | `CreateStreamSessionRequest`, `PatchStreamSessionRequest`, `StreamSessionResponse`, `StreamStats`, `StreamStateEvent` | `/stream/sessions/*`, WS `stream.state_changed` |
 | [`notification.schema.json`](../schemas/notification.schema.json) | `NotificationItem`, `NotificationAction`, `NotificationListResponse`, `NotificationActionRequest`, `NotificationRemovedEvent` | `/notifications/*`, WS `notification.*` |
 | [`sms.schema.json`](../schemas/sms.schema.json) | `SmsConversation`, `SmsMessage`, `SendSmsRequest`, `SendSmsResponse`, `SmsSubscription`, `SmsStatusEvent` | `/sms/*`, WS `sms.*` |
 | [`command.schema.json`](../schemas/command.schema.json) | `CommandTemplate`, `ExecuteCommandRequest`, `CommandJob`, `CommandOutputEvent`, `CommandCompletedEvent` | `/commands/*`, WS `command.*` |
-| [`location.schema.json`](../schemas/location.schema.json) | `LocationFix`, `LocationConfig`, `LocationHistoryResponse`, `LocationStateEvent` | `/location/*`, WS `location.*` |
+| [`location.schema.json`](../schemas/location.schema.json) | `LocationFix`, `LocationConfig`, `UpdateLocationConfigRequest`, `LocationHistoryResponse`, `LocationStateEvent` | `/location/*`, WS `location.*` |
 | [`file.schema.json`](../schemas/file.schema.json) | `StorageRoot`, `FileEntry`, `FileListResponse`, `MkdirRequest`, `MoveFileRequest`, `InitUploadRequest`, `UploadSession`, `CompleteUploadResponse` | `/files/*` |
 | [`battery.schema.json`](../schemas/battery.schema.json) | `BatteryStatus`, `BatteryConfig`, `BatteryAlertEvent` | `/battery/*`, WS `battery.*` |
 | [`connectivity.schema.json`](../schemas/connectivity.schema.json) | `ConnectivityStatus`, `WifiInfo`, `CellularInfo`, `TailscaleInfo`, `RadioToggleRequest` | `/connectivity/*`, WS `connectivity.changed` |
-| [`websocket-envelope.schema.json`](../schemas/websocket-envelope.schema.json) | `WebSocketEnvelope`, `WsAuthPayload`, `WsAuthOkPayload`, `WsPingPayload`, `WsPongPayload` | `/ws/v1/events` |
+| [`websocket-envelope.schema.json`](../schemas/websocket-envelope.schema.json) | `WebSocketEnvelope`, `WsAuthPayload`, `WsAuthOkPayload`, `WsPingPayload`, `WsPongPayload`, `WsSubscribePayload`, `WsAckPayload`, `WsCommandCancelPayload`, `WsSyncRequiredPayload`, `WsServerShuttingDownPayload` | `/ws/v1/events` |
 
 ---
 
@@ -42,3 +42,7 @@ All shared JSON structures are canonically defined as **JSON Schema Draft 2020-1
    - `degraded`: Boolean (e.g., `true` when screen streaming is in `media_projection` fallback instead of `shizuku_scrcpy`, or file management is in `saf` fallback instead of `all_files`)
    - `details`: Feature-specific capability flags (e.g., `can_inject_keycodes`, `can_delete_sms`, `supported_codecs`, `restricted_paths`)
    - `remediation`: Optional actionable string if `status != "available"`.
+6. **Cross-Field Semantic Invariants:**
+   - `BatteryConfig`: `critical_threshold_percent` MUST be strictly less than `low_threshold_percent`; violations return `400 VALIDATION_ERROR`.
+   - `ExecuteCommandRequest`: `mode: "template"` requires non-empty `template_id`; `mode: "shell"` requires non-empty `command` (enforced in JSON Schema via `allOf`/`if-then`).
+   - `StreamSessionResponse.stream_token`: Unpadded RFC 4648 base64url string of length 43 (encoding 32 raw bytes), or `null` while `state == "awaiting_device_consent"` or on subsequent reads after consumption.

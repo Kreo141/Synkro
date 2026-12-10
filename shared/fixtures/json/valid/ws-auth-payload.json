@@ -1,0 +1,7 @@
+{
+  "access_token": "eyJhbGciOiJFUzI1NiJ9.payload.sig",
+  "client_version": "0.1.0",
+  "protocol_version": "1.0.0",
+  "resume_from_seq": 1042,
+  "subscriptions": ["notifications", "sms", "battery", "location", "connectivity", "commands", "stream", "capabilities"]
+}

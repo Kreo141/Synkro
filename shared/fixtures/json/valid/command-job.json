@@ -1,0 +1,11 @@
+{
+  "command_id": "cmd_01j9x7j9k0l1m2n3p4q5r6s7t8",
+  "status": "completed",
+  "exit_code": 0,
+  "stdout": "12-10 10:20:00.000  1000  1000 I SynkroServer: Ready\n",
+  "stderr": "",
+  "truncated": false,
+  "duration_ms": 142,
+  "started_at": "2026-12-10T10:20:00.000Z",
+  "completed_at": "2026-12-10T10:20:00.142Z"
+}
