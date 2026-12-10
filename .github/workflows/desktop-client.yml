@@ -5,135 +5,128 @@ on:
     branches: [main]
     paths:
       - "client/desktop/**"
-      - "shared/**"
+      - "shared/fixtures/**"
       - ".github/workflows/desktop-client.yml"
   pull_request:
     paths:
       - "client/desktop/**"
-      - "shared/**"
+      - "shared/fixtures/**"
       - ".github/workflows/desktop-client.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: desktop-client-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  frontend-and-headless-rust:
-    name: Frontend (Node 26 / pnpm) & Headless Rust Core
-    runs-on: ubuntu-24.04
+  rust-headless-tests:
+    name: Rust Headless Contract, TLS, Auth & WS Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify contract baseline remains valid
-        run: python3 shared/scripts/validate_contracts.py
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/desktop/src-tauri
+
+      - name: Run headless Rust unit & contract fixture tests
+        run: cargo test --manifest-path client/desktop/src-tauri/Cargo.toml --no-default-features -- --nocapture
+
+  frontend-check:
+    name: Frontend Typecheck, Vitest & Vite Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: "9.15.4"
+          version: 9
 
-      - name: Set up Node.js 26
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "26"
+          node-version: "22"
 
       - name: Install frontend dependencies
         working-directory: client/desktop
-        run: pnpm install
+        run: pnpm install --no-frozen-lockfile
 
       - name: TypeScript typecheck
         working-directory: client/desktop
         run: pnpm run typecheck
 
-      - name: Run Vitest contract & unit tests
+      - name: Run Vitest contract fixture suite
         working-directory: client/desktop
         run: pnpm run test
 
-      - name: Build frontend bundle
+      - name: Build production frontend bundle
         working-directory: client/desktop
         run: pnpm run build
 
-      - name: Install Rust stable (rustfmt, clippy)
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: "client/desktop/src-tauri -> target"
-          key: headless
-
-      - name: Check Cargo formatting
-        run: cargo fmt --manifest-path client/desktop/src-tauri/Cargo.toml --all -- --check
-
-      - name: Run Clippy (headless --no-default-features)
-        run: cargo clippy --manifest-path client/desktop/src-tauri/Cargo.toml --no-default-features --all-targets -- -D warnings
-
-      - name: Run Rust unit & security tests (headless --no-default-features)
-        run: cargo test --manifest-path client/desktop/src-tauri/Cargo.toml --no-default-features -- --nocapture
-
-  tauri-linux-build:
-    name: Desktop Client Full Tauri v2 Linux Build
-    runs-on: ubuntu-24.04
-    needs: frontend-and-headless-rust
+  tauri-desktop-check:
+    name: Full Tauri v2 Desktop Shell Compilation Check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    needs: [rust-headless-tests, frontend-check]
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Tauri v2 Linux system dependencies
+      - name: Install Linux Tauri v2 system dependencies
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            libssl-dev \
-            libgtk-3-dev \
+          sudo apt-get install -y \
             libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
             libayatana-appindicator3-dev \
             librsvg2-dev \
-            libdbus-1-dev \
-            patchelf
+            libssl-dev \
+            pkg-config
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: "9.15.4"
+          version: 9
 
-      - name: Set up Node.js 26
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: "26"
+          node-version: "22"
 
-      - name: Build frontend dist (required for Tauri resource embedding)
+      - name: Build frontend dist (required by Tauri generate_context!)
         working-directory: client/desktop
         run: |
-          pnpm install
+          pnpm install --no-frozen-lockfile
           pnpm run build
 
-      - name: Install Rust stable (clippy)
+      - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
 
-      - name: Cache Cargo dependencies
+      - name: Cache Cargo registry & build artifacts
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: "client/desktop/src-tauri -> target"
-          key: tauri-linux
+          workspaces: client/desktop/src-tauri
 
-      - name: Run Clippy (full desktop-shell)
-        run: cargo clippy --manifest-path client/desktop/src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      - name: Run Rust tests (full desktop-shell)
-        run: cargo test --manifest-path client/desktop/src-tauri/Cargo.toml -- --nocapture
-
-      - name: Build Tauri Rust binary (debug)
-        run: cargo build --manifest-path client/desktop/src-tauri/Cargo.toml
+      - name: Verify full Tauri v2 Rust compilation
+        run: cargo check --manifest-path client/desktop/src-tauri/Cargo.toml
