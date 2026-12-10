@@ -122,3 +122,10 @@ pnpm --dir client/desktop build
      - Promoted `#[cfg(feature = "desktop-shell")] #[tauri::command]` handlers to top-level in `src-tauri/src/lib.rs` (eliminating any submodule macro visibility risk with `tauri::generate_handler!`) and passed `envelope` by value in `SyncManager::spawn_tauri_event_bridge` (`src-tauri/src/sync/mod.rs`).
      - Note on `tauri-build` in `[build-dependencies]`: Cargo does not allow `optional = true` on `[build-dependencies]`, so `tauri-build` remains declared unconditionally in `Cargo.toml` while `build.rs` gates `tauri_build::build()` under `#[cfg(feature = "desktop-shell")]`.
 
+### Run 2 Fix (`tauri-desktop-check` on `windows-latest`)
+- **Result observed on Run 2:** `frontend-check` (Linux + Windows), `rust-headless-tests` (Linux + Windows), and `tauri-desktop-check` (Linux) all **PASSED**. `tauri-desktop-check (windows-latest)` failed only due to missing `client/desktop/src-tauri/icons/icon.ico` required by `tauri-build` / `tauri-winres`.
+- **Fix Applied:**
+  1. Generated a valid 4,286-byte Windows ICO at `client/desktop/src-tauri/icons/icon.ico` (`ICONDIR` + `ICONDIRENTRY` + 40-byte `BITMAPINFOHEADER` with `biHeight = 64` + 4,096-byte 32x32 32-bit BGRA XOR bitmap + 128-byte AND mask) and verified binary offsets/headers via Python.
+  2. Added `"icons/icon.ico"` to `bundle.icon` in `client/desktop/src-tauri/tauri.conf.json` and validated JSON.
+
+
