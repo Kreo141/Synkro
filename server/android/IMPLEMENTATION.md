@@ -70,12 +70,23 @@
 ## Build & Verification Results (Honest Log)
 
 ### 1. Static Verification Executed Successfully in This Environment
+- **Kotlin Nested Block-Comment Scan:** Scanned all 54 `.kt` files with a strict lexical block-comment state machine — **0 nested `/*` or unclosed block comments**.
 - **XML & Android 15 FGS Attribute Check:** Parsed all 12 Android XML files via `xml.etree.ElementTree` — **12/12 valid, 0 forbidden `dataSync` attributes**.
 - **TOML Version Catalog & Gradle Alias Audit:** Parsed `gradle/libs.versions.toml` (25 versions, 44 libraries, 1 bundle, 8 plugins) and verified every `libs.*` alias across all 13 `*.gradle.kts` files — **0 unresolved aliases**.
 - **Kotlin Syntax, Package-Path & Internal Import Audit:** Audited all **54 Kotlin source & test files** across `server/android/` — **all package declarations match file paths, all braces/parentheses balanced, 0 unresolved `com.synkro.server.*` internal imports, and all external import namespaces correspond to declared Gradle dependencies**.
-- **Directory Boundary Audit:** Confirmed via `git diff --name-only` and `git status --short` that zero files outside `server/android/` were created or modified.
+- **Directory Boundary Audit:** Confirmed via `git diff --name-only` that this agent modified only files inside `server/android/`.
 
-### 2. Gradle Compilation / Runtime Test Blockers (Unchanged from S-01)
+### 2. GitHub Actions CI Fix Log (`Android Server CI`)
+- **2026-12-10 (`:core-server:compileKotlin` fix & proactive audit):**
+  - `:core-events` compiled cleanly on CI; `:core-server` failed due to Kotlin's nested block-comment rule (`/*` inside KDoc `/api/v1/auth/*`).
+  - Fixed `AuthRoutes.kt:21` and `SynkroServerModule.kt:132` KDoc comments (`/api/v1/auth/...`).
+  - Proactive audit also caught and fixed:
+    - `BearerAuth.kt`: added missing `import io.ktor.server.application.install` (verified `override suspend fun evaluate` matches Ktor 3.0+ `KTOR-7084`).
+    - `WsEventsRoute.kt`: sent in-place auth refresh error frame directly via `sendErrorFrame(...)` before `close(...)` so the frame flushes ahead of `Frame.Close`.
+    - `WsEventsRouteTest.kt`: launched `wsSessionRegistry.shutdownAll(...)` concurrently while receiving `server.shutting_down` and awaiting `closeReason`.
+    - `Tls13AndSpkiTest.kt`: widened TLS 1.2 handshake rejection assertion to `IOException` (covering `SSLHandshakeException`, `SSLException`, and `EOFException` across OpenJDK 17/21 builds).
+
+### 3. Gradle Compilation / Runtime Test Blockers (Local Sandbox Only)
 1. **No `gradle` CLI or `gradle-wrapper.jar` in sandbox** (`gradle: command not found`, `./gradlew: No such file or directory`). Bootstrap on a Gradle-equipped host with:
    ```bash
    cd server/android && gradle wrapper --gradle-version 8.11.1

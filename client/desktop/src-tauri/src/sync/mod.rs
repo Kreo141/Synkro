@@ -185,7 +185,7 @@ impl SyncManager {
             loop {
                 match rx.recv().await {
                     Ok(envelope) => {
-                        if let Err(err) = app_handle.emit(TAURI_SYNKRO_EVENT_CHANNEL, &envelope) {
+                        if let Err(err) = app_handle.emit(TAURI_SYNKRO_EVENT_CHANNEL, envelope) {
                             warn!(error = %err, "failed to emit Synkro event to Tauri WebView");
                         }
                     }

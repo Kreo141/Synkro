@@ -18,7 +18,7 @@ import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 
 /**
- * Authentication & pairing REST endpoints under `/api/v1/auth/*` (Task S-04)
+ * Authentication & pairing REST endpoints under `/api/v1/auth/...` (Task S-04)
  * conforming strictly to shared/contracts/openapi.yaml (contracts-v1.0.0).
  */
 fun Route.configureAuthRoutes(

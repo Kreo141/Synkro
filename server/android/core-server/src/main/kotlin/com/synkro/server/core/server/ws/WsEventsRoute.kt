@@ -465,12 +465,10 @@ fun Route.configureWebSocketEvents(
                             )
                             tryEnqueue(json.encodeToString(refreshedOk))
                         } catch (ex: SynkroApiException) {
-                            tryEnqueue(
-                                encodeErrorEnvelope(
-                                    clock = clock,
-                                    errorBody = ex.toErrorBody(requestId = requestId, timestamp = nowIso(clock)),
-                                    correlationId = envelope.correlationId,
-                                ),
+                            sendErrorFrame(
+                                clock = clock,
+                                errorBody = ex.toErrorBody(requestId = requestId, timestamp = nowIso(clock)),
+                                correlationId = envelope.correlationId,
                             )
                             val closeCode = if (ex.code == ErrorCodes.CLIENT_REVOKED) {
                                 WsCloseCodes.CLIENT_REVOKED

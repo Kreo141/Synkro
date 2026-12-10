@@ -129,7 +129,7 @@ private val SynkroProtocolHeadersPlugin = createApplicationPlugin(
  * - WebSockets engine for /ws/v1/events
  * - Standard Synkro request/response headers & 426 version enforcement
  * - Canonical StatusPages mapping exceptions to ErrorEnvelope without stack-trace leaks
- * - Unauthenticated GET /api/v1/health + /api/v1/auth/* + /ws/v1/events
+ * - Unauthenticated GET /api/v1/health + /api/v1/auth/... + /ws/v1/events
  */
 fun Application.configureSynkroServer(deps: SynkroServerDependencies) {
     val clock = deps.config.clock

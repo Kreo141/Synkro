@@ -105,3 +105,20 @@ pnpm --dir client/desktop build
 
 ### Contract Change Requests (CCRs)
 - **None.** All C-02, C-03, and C-04 requirements aligned cleanly with the immutable `contracts-v1.0.0` baseline (including blocking `/auth/pair`, body-less `/auth/revoke`, direct `ErrorBody` in WS `error` payload, TLS 1.3 + SPKI pinning, and Postel's Law).
+
+---
+
+## 6. CI Verification & Fix Log
+
+### Run 1 Fixes (`Desktop Client CI` on `ubuntu-latest` & `windows-latest`)
+- **Result observed on Run 1:** `synkro-desktop` Rust library compiled cleanly with zero errors on both Linux and Windows; 2 compile/typecheck failures and 3 warnings were identified and fixed:
+  1. **Frontend TypeScript (`TS6306` / `TS6310`):**
+     - Removed `"references": [{ "path": "./tsconfig.node.json" }]` from `tsconfig.json`, added `"types": ["node"]` to `tsconfig.node.json`, updated `package.json` `"typecheck"` and `"build"` scripts to check both `tsconfig.json` and `tsconfig.node.json` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit`), and switched `vite.config.ts` / `vitest.config.ts` path aliases to ESM-native `fileURLToPath(new URL("./src", import.meta.url))`.
+  2. **Rust Unit Test Compile Error (`E0624` in `src-tauri/src/net/tls.rs`):**
+     - Replaced the private `DigitallySignedStruct::new(...)` call (`rustls 0.23.48`) in unit tests with direct validation of pin parsing/rejection, malformed DER rejection, SPKI match/mismatch verification, `supported_verify_schemes()`, and TLS 1.3-only `ClientConfig` construction.
+  3. **Compiler Warnings & `desktop-shell` Audit:**
+     - Centralized `#[allow(deprecated)] fn default_crypto_provider()` in `src-tauri/src/net/tls.rs` wrapping `rustls::crypto::ring::default_provider()` (keeping `ring` so Windows runners do not require `cmake`/`nasm` for `aws-lc-rs`).
+     - Removed redundant initial assignment to `heartbeat_ms` in `src-tauri/src/net/ws.rs` by binding `initial_heartbeat_ms` directly from the `auth_wait` match expression and using `updated_heartbeat_ms` on in-place re-auth.
+     - Promoted `#[cfg(feature = "desktop-shell")] #[tauri::command]` handlers to top-level in `src-tauri/src/lib.rs` (eliminating any submodule macro visibility risk with `tauri::generate_handler!`) and passed `envelope` by value in `SyncManager::spawn_tauri_event_bridge` (`src-tauri/src/sync/mod.rs`).
+     - Note on `tauri-build` in `[build-dependencies]`: Cargo does not allow `optional = true` on `[build-dependencies]`, so `tauri-build` remains declared unconditionally in `Cargo.toml` while `build.rs` gates `tauri_build::build()` under `#[cfg(feature = "desktop-shell")]`.
+

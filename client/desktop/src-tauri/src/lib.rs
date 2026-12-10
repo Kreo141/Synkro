@@ -257,120 +257,123 @@ impl DesktopAppState {
 }
 
 #[cfg(feature = "desktop-shell")]
-mod tauri_commands {
-    use super::*;
-    use crate::contracts::HealthResponse;
-    use tauri::State;
+#[tauri::command]
+fn get_desktop_runtime_info() -> DesktopRuntimeInfo {
+    runtime_info()
+}
 
-    #[tauri::command]
-    pub fn get_desktop_runtime_info() -> DesktopRuntimeInfo {
-        runtime_info()
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_device_profiles(
+    state: tauri::State<'_, DesktopAppState>,
+) -> Result<Vec<DeviceProfile>, String> {
+    Ok(state.sync.list_profiles().await)
+}
 
-    #[tauri::command]
-    pub async fn list_device_profiles(
-        state: State<'_, DesktopAppState>,
-    ) -> Result<Vec<DeviceProfile>, String> {
-        Ok(state.sync.list_profiles().await)
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_device_auth_state(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<AuthState, String> {
+    Ok(state.auth_state(&device_id).await)
+}
 
-    #[tauri::command]
-    pub async fn get_device_auth_state(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<AuthState, String> {
-        Ok(state.auth_state(&device_id).await)
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn fetch_device_health(
+    host: String,
+    api_port: Option<u16>,
+    spki_sha256_pin: String,
+) -> Result<contracts::HealthResponse, String> {
+    let mut endpoint = DeviceEndpoint::new(host, spki_sha256_pin);
+    endpoint.api_port = api_port.unwrap_or(SYNKRO_DEFAULT_API_PORT);
+    let client = SynkroHttpClient::new(endpoint).map_err(|e| e.to_string())?;
+    client.health().await.map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn fetch_device_health(
-        host: String,
-        api_port: Option<u16>,
-        spki_sha256_pin: String,
-    ) -> Result<HealthResponse, String> {
-        let mut endpoint = DeviceEndpoint::new(host, spki_sha256_pin);
-        endpoint.api_port = api_port.unwrap_or(SYNKRO_DEFAULT_API_PORT);
-        let client = SynkroHttpClient::new(endpoint).map_err(|e| e.to_string())?;
-        client.health().await.map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn pair_device(
+    state: tauri::State<'_, DesktopAppState>,
+    host: String,
+    api_port: Option<u16>,
+    spki_sha256_pin: String,
+    pairing_code: String,
+    client_name: String,
+    client_os: ClientOs,
+) -> Result<DeviceProfile, String> {
+    state
+        .pair_device(
+            host,
+            api_port,
+            spki_sha256_pin,
+            pairing_code,
+            client_name,
+            client_os,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn pair_device(
-        state: State<'_, DesktopAppState>,
-        host: String,
-        api_port: Option<u16>,
-        spki_sha256_pin: String,
-        pairing_code: String,
-        client_name: String,
-        client_os: ClientOs,
-    ) -> Result<DeviceProfile, String> {
-        state
-            .pair_device(
-                host,
-                api_port,
-                spki_sha256_pin,
-                pairing_code,
-                client_name,
-                client_os,
-            )
-            .await
-            .map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn fetch_device_status(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<DeviceStatus, String> {
+    state
+        .fetch_device_status(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn fetch_device_status(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<DeviceStatus, String> {
-        state
-            .fetch_device_status(&device_id)
-            .await
-            .map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn fetch_device_capabilities(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<CapabilitiesSnapshot, String> {
+    state
+        .fetch_device_capabilities(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn fetch_device_capabilities(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<CapabilitiesSnapshot, String> {
-        state
-            .fetch_device_capabilities(&device_id)
-            .await
-            .map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn connect_device_events(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<(), String> {
+    state
+        .connect_device_events(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn connect_device_events(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<(), String> {
-        state
-            .connect_device_events(&device_id)
-            .await
-            .map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn disconnect_device_events(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<(), String> {
+    state
+        .disconnect_device_events(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
 
-    #[tauri::command]
-    pub async fn disconnect_device_events(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<(), String> {
-        state
-            .disconnect_device_events(&device_id)
-            .await
-            .map_err(|e| e.to_string())
-    }
-
-    #[tauri::command]
-    pub async fn revoke_device(
-        state: State<'_, DesktopAppState>,
-        device_id: String,
-    ) -> Result<(), String> {
-        state
-            .revoke_device(&device_id)
-            .await
-            .map_err(|e| e.to_string())
-    }
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn revoke_device(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<(), String> {
+    state
+        .revoke_device(&device_id)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "desktop-shell")]
@@ -393,16 +396,16 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            tauri_commands::get_desktop_runtime_info,
-            tauri_commands::list_device_profiles,
-            tauri_commands::get_device_auth_state,
-            tauri_commands::fetch_device_health,
-            tauri_commands::pair_device,
-            tauri_commands::fetch_device_status,
-            tauri_commands::fetch_device_capabilities,
-            tauri_commands::connect_device_events,
-            tauri_commands::disconnect_device_events,
-            tauri_commands::revoke_device,
+            get_desktop_runtime_info,
+            list_device_profiles,
+            get_device_auth_state,
+            fetch_device_health,
+            pair_device,
+            fetch_device_status,
+            fetch_device_capabilities,
+            connect_device_events,
+            disconnect_device_events,
+            revoke_device,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Synkro Desktop Tauri application");

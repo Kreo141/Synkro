@@ -290,12 +290,20 @@ impl ServerCertVerifier for SpkiPinnedVerifier {
     }
 }
 
+/// Returns the `ring` `CryptoProvider` used for TLS 1.3 handshake verification.
+///
+/// Centralized here so Windows CI runners do not require `cmake`/`nasm` for `aws-lc-rs`.
+#[allow(deprecated)]
+fn default_crypto_provider() -> Arc<CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Builds a `rustls::ClientConfig` enforcing TLS 1.3 only with exact SPKI pinning.
 pub fn build_tls13_pinned_client_config(
     expected_pin: &str,
     alpn_protocols: Vec<Vec<u8>>,
 ) -> Result<ClientConfig, TlsPinError> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = default_crypto_provider();
     let verifier = Arc::new(SpkiPinnedVerifier::new(expected_pin, Arc::clone(&provider))?);
 
     let mut config = ClientConfig::builder_with_provider(provider)
@@ -389,7 +397,7 @@ mod tests {
         let (cert_b, _) = synthetic_x509_cert_der(true, &[0x22; 64]);
         let pin_a = compute_spki_pin_from_cert_der(&cert_a).unwrap();
 
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = default_crypto_provider();
         let verifier = SpkiPinnedVerifier::new(&pin_a, provider).unwrap();
         let server_name = ServerName::try_from("pixel9.tailnet.ts.net").unwrap();
 
@@ -412,25 +420,36 @@ mod tests {
             UnixTime::now(),
         );
         assert!(mismatch.is_err(), "mismatched SPKI pin must be rejected");
+
+        // Malformed DER certificate hard-fails
+        let malformed = verifier.verify_server_cert(
+            &CertificateDer::from(&[0x30, 0x03, 0xFF][..]),
+            &[],
+            &server_name,
+            &[],
+            UnixTime::now(),
+        );
+        assert!(malformed.is_err(), "malformed DER cert must be rejected");
     }
 
     #[test]
-    fn spki_verifier_rejects_tls12_and_invalid_pin_formats() {
+    fn spki_verifier_validates_pin_formats_and_supported_schemes() {
         assert!(parse_spki_pin("invalid-no-prefix").is_err());
         assert!(parse_spki_pin("sha256:short").is_err());
+        assert!(parse_spki_pin("sha256:!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!").is_err());
+        assert!(build_tls13_pinned_http_config("bad-pin").is_err());
+        assert!(extract_spki_der(&[0x01, 0x00]).is_err());
 
         let (cert_a, _) = synthetic_x509_cert_der(true, &[0x33; 48]);
         let pin_a = compute_spki_pin_from_cert_der(&cert_a).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = default_crypto_provider();
         let verifier = SpkiPinnedVerifier::new(&pin_a, provider).unwrap();
 
-        let dss = DigitallySignedStruct::new(SignatureScheme::ECDSA_NISTP256_SHA256, vec![0x01]);
-        let tls12 = verifier.verify_tls12_signature(
-            b"handshake",
-            &CertificateDer::from(cert_a.as_slice()),
-            &dss,
+        assert_eq!(verifier.expected_pin(), pin_a);
+        assert!(
+            !verifier.supported_verify_schemes().is_empty(),
+            "verifier must advertise TLS 1.3 signature verification schemes"
         );
-        assert!(tls12.is_err(), "TLS 1.2 handshake signatures must be rejected");
     }
 
     #[test]

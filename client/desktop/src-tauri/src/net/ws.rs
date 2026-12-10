@@ -610,7 +610,6 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
         }
 
         // Wait for `auth.ok` within AUTH_HANDSHAKE_TIMEOUT (5s)
-        let mut heartbeat_ms = DEFAULT_HEARTBEAT_INTERVAL_MS;
         let auth_wait = time::timeout(AUTH_HANDSHAKE_TIMEOUT, async {
             while let Some(next_msg) = read.next().await {
                 match next_msg {
@@ -651,27 +650,28 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
         })
         .await;
 
-        match auth_wait {
+        let initial_heartbeat_ms = match auth_wait {
             Ok(Ok(auth_ok)) => {
-                heartbeat_ms = auth_ok.heartbeat_interval_ms.max(MIN_HEARTBEAT_INTERVAL_MS);
+                let hb = auth_ok.heartbeat_interval_ms.max(MIN_HEARTBEAT_INTERVAL_MS);
                 *attempt = 0;
                 info!(
                     device_id = %auth_ok.device_id,
-                    heartbeat_ms,
+                    heartbeat_ms = hb,
                     replay_status = ?auth_ok.replay_status,
                     replayed_count = auth_ok.replayed_count,
                     "WebSocket session authenticated"
                 );
                 let _ = event_tx.send(WsClientEvent::Connected { auth_ok }).await;
+                hb
             }
             Ok(Err(action)) => return SessionOutcome::CloseAction(action),
             Err(_) => {
                 warn!("timed out waiting for WS auth.ok");
                 return SessionOutcome::CloseAction(CloseCodeAction::RefreshAndReconnect);
             }
-        }
+        };
 
-        let mut heartbeat_interval = time::interval(Duration::from_millis(heartbeat_ms));
+        let mut heartbeat_interval = time::interval(Duration::from_millis(initial_heartbeat_ms));
         heartbeat_interval.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
         heartbeat_interval.tick().await; // consume immediate initial tick
 
@@ -785,8 +785,10 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
                                     if let Some(s) = seq {
                                         self.seq_tracker.record(s);
                                     }
-                                    heartbeat_ms = payload.heartbeat_interval_ms.max(MIN_HEARTBEAT_INTERVAL_MS);
-                                    heartbeat_interval = time::interval(Duration::from_millis(heartbeat_ms));
+                                    let updated_heartbeat_ms =
+                                        payload.heartbeat_interval_ms.max(MIN_HEARTBEAT_INTERVAL_MS);
+                                    heartbeat_interval =
+                                        time::interval(Duration::from_millis(updated_heartbeat_ms));
                                     heartbeat_interval.set_missed_tick_behavior(time::MissedTickBehavior::Delay);
                                     heartbeat_interval.tick().await;
                                 }

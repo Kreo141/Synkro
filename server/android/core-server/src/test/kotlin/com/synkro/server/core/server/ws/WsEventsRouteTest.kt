@@ -25,6 +25,7 @@ import io.ktor.client.plugins.websocket.webSocket
 import io.ktor.server.testing.testApplication
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
+import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.buildJsonObject
@@ -179,10 +180,13 @@ class WsEventsRouteTest {
             assertEquals(WsEventTypes.AUTH_OK, refreshedOk.type)
 
             // Kill switch broadcasts server.shutting_down and closes with 4005
-            harness.wsSessionRegistry.shutdownAll(WsShutdownReason.OWNER_KILL_SWITCH, reconnectAfterMs = null)
+            val shutdownJob = launch {
+                harness.wsSessionRegistry.shutdownAll(WsShutdownReason.OWNER_KILL_SWITCH, reconnectAfterMs = null)
+            }
             val shutdownEnv = json.decodeFromString<WsEnvelope>((incoming.receive() as Frame.Text).readText())
             assertEquals(WsEventTypes.SERVER_SHUTTING_DOWN, shutdownEnv.type)
             assertEquals(WsCloseCodes.SERVER_STOPPED_BY_OWNER, closeReason.await()?.code)
+            shutdownJob.join()
         }
     }
 
