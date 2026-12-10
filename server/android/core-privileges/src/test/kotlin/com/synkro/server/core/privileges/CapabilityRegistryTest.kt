@@ -125,6 +125,7 @@ class CapabilityRegistryTest {
 
         val registry = DefaultCapabilityRegistry(shizuku, probe, switches, bus)
         registry.startObserving(backgroundScope)
+        testScheduler.runCurrent()
 
         // Initial state: Shizuku inactive -> fallback media_projection + commands privilege_required
         val initial = registry.snapshot()

@@ -1,5 +1,6 @@
 package com.synkro.server.ui
 
+import androidx.lifecycle.viewModelScope
 import com.synkro.server.core.events.InMemorySynkroEventBus
 import com.synkro.server.core.events.PublishedEvent
 import com.synkro.server.core.events.contract.WsEventTypes
@@ -34,6 +35,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -214,53 +216,56 @@ class CompanionViewModelTest {
             clock = clock,
         )
 
-        // 1. Open pairing window -> builds canonical synkro://pair URI
-        viewModel.openPairingWindow()
-        val qrUri = viewModel.uiState.value.pairingQrUri
-        assertNotNull(qrUri)
-        val parsed = QrPairingUri.parse(qrUri!!)
-        assertNotNull(parsed)
-        assertEquals("100.64.0.10", parsed!!.host)
-        assertEquals(8443, parsed.port)
-        assertEquals(spki, parsed.spki)
-        assertEquals("Pixel 9 Pro", parsed.name)
+        try {
+            // 1. Open pairing window -> builds canonical synkro://pair URI
+            viewModel.openPairingWindow()
+            val qrUri = viewModel.uiState.value.pairingQrUri
+            assertNotNull(qrUri)
+            val parsed = QrPairingUri.parse(qrUri!!)
+            assertNotNull(parsed)
+            assertEquals("100.64.0.10", parsed!!.host)
+            assertEquals(8443, parsed.port)
+            assertEquals(spki, parsed.spki)
+            assertEquals("Pixel 9 Pro", parsed.name)
 
-        // 2. Incoming pairing approval -> Approve resolves coordinator
-        val approvalDeferred = async {
-            coordinator.requestApproval(
-                PendingPairingApproval(
-                    clientName = "desktop-new",
-                    clientOs = ClientOs.WINDOWS,
-                    sourceIp = "100.64.0.20",
-                    clientPublicKeyFingerprint = "abcd1234",
-                ),
+            // 2. Incoming pairing approval -> Approve resolves coordinator
+            val approvalDeferred = async(dispatcher) {
+                coordinator.requestApproval(
+                    PendingPairingApproval(
+                        clientName = "desktop-new",
+                        clientOs = ClientOs.WINDOWS,
+                        sourceIp = "100.64.0.20",
+                        clientPublicKeyFingerprint = "abcd1234",
+                    ),
+                )
+            }
+            assertNotNull(viewModel.uiState.value.pendingApproval)
+            viewModel.approvePendingPairing()
+            assertEquals(PairingApprovalDecision.APPROVED, approvalDeferred.await())
+            assertNull(viewModel.uiState.value.pendingApproval)
+
+            // 3. Revoke client -> removes from active paired clients & logs audit entry
+            assertEquals(1, viewModel.uiState.value.pairedClients.size)
+            viewModel.revokeClient("cli_existing_1")
+            assertTrue(viewModel.uiState.value.pairedClients.isEmpty())
+            assertTrue(pairedClients.findById("cli_existing_1")!!.isRevoked)
+
+            // 4. Toggle owner switch -> emits capability.changed event
+            viewModel.updateOwnerSwitches { it.copy(screenInput = false) }
+            assertEquals(
+                FeatureStatus.DISABLED_BY_OWNER,
+                viewModel.uiState.value.capabilities!!.features.screenInput.status,
             )
+            assertTrue(publishedEvents.any { it.envelope.type == WsEventTypes.CAPABILITY_CHANGED })
+
+            // 5. Kill Switch -> stops server & closes pairing window
+            viewModel.stopServerKillSwitch()
+            assertEquals(1, serverControl.killSwitchCalls)
+            assertFalse(viewModel.uiState.value.serverRunning)
+            assertNull(viewModel.uiState.value.activePairingWindow)
+        } finally {
+            viewModel.viewModelScope.cancel()
+            collectJob.cancel()
         }
-        assertNotNull(viewModel.uiState.value.pendingApproval)
-        viewModel.approvePendingPairing()
-        assertEquals(PairingApprovalDecision.APPROVED, approvalDeferred.await())
-        assertNull(viewModel.uiState.value.pendingApproval)
-
-        // 3. Revoke client -> removes from active paired clients & logs audit entry
-        assertEquals(1, viewModel.uiState.value.pairedClients.size)
-        viewModel.revokeClient("cli_existing_1")
-        assertTrue(viewModel.uiState.value.pairedClients.isEmpty())
-        assertTrue(pairedClients.findById("cli_existing_1")!!.isRevoked)
-
-        // 4. Toggle owner switch -> emits capability.changed event
-        viewModel.updateOwnerSwitches { it.copy(screenInput = false) }
-        assertEquals(
-            FeatureStatus.DISABLED_BY_OWNER,
-            viewModel.uiState.value.capabilities!!.features.screenInput.status,
-        )
-        assertTrue(publishedEvents.any { it.envelope.type == WsEventTypes.CAPABILITY_CHANGED })
-
-        // 5. Kill Switch -> stops server & closes pairing window
-        viewModel.stopServerKillSwitch()
-        assertEquals(1, serverControl.killSwitchCalls)
-        assertFalse(viewModel.uiState.value.serverRunning)
-        assertNull(viewModel.uiState.value.activePairingWindow)
-
-        collectJob.cancel()
     }
 }

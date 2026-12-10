@@ -62,6 +62,10 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
 
 ### 1. CI Verification History
 - **Checkpoint 2 (`c600bb2`):** GitHub Actions `Android Server CI` passed **100% green** across both `jvm-contract-tests` (`:core-events`, `:core-server`) and `android-build-and-tests` (`:app`, `:core-privileges`, `:feature-*`, `assembleDebug`).
+- **Checkpoint 3 (`1817a08` triage & fix):**
+  - `jvm-contract-tests` (`:core-events:test` + `:core-server:test`, including `DeviceRoutesTest`) PASSED GREEN, and `:core-privileges` compiled cleanly.
+  - Fixed `CapabilityRegistryTest` failure (`CapabilityRegistry.kt`): removed `.drop(1)` from `DefaultCapabilityRegistry.startObserving(scope)` collectors so early `StateFlow` transitions before collector startup are never dropped (unchanged initial replays remain deduplicated by `SemanticState`), and added `testScheduler.runCurrent()` right after `startObserving` in `CapabilityRegistryTest.kt`.
+  - Proactive fix in `CompanionViewModelTest.kt`: wrapped test body in `try { ... } finally { viewModel.viewModelScope.cancel(); collectJob.cancel() }` so infinite `viewModelScope` `StateFlow` collectors and delayed refresh jobs terminate cleanly before `runTest` completes.
 
 ### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.

@@ -13,7 +13,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -107,12 +106,12 @@ class DefaultCapabilityRegistry(
             return
         }
         scope.launch {
-            shizukuStateManager.state.drop(1).collect {
+            shizukuStateManager.state.collect {
                 refreshAndNotify()
             }
         }
         scope.launch {
-            ownerSwitches.switches.drop(1).collect {
+            ownerSwitches.switches.collect {
                 refreshAndNotify()
             }
         }
