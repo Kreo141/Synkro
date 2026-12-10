@@ -1,0 +1,52 @@
+[package]
+name = "synkro-desktop"
+version = "0.1.0"
+description = "Synkro Desktop Client — Tauri v2 Rust core, SPKI-pinned networking, and native video pipeline"
+authors = ["Synkro Contributors"]
+license = "Apache-2.0"
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "synkro_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+# Default enables the Tauri v2 desktop shell.
+# Run `cargo test --no-default-features` in headless CI without WebKitGTK/FFmpeg
+# to verify contracts, TLS/SPKI, auth, WS, transfer, and SBSP/1 framing independently.
+default = ["desktop-shell"]
+desktop-shell = ["dep:tauri"]
+# Optional native video decode & GPU viewport pipeline (Task C-06 spike).
+# LICENSING: Must dynamically link LGPL-2.1 FFmpeg builds ONLY (no --enable-gpl / --enable-nonfree).
+native-video = ["dep:ffmpeg-next", "dep:wgpu", "dep:winit"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [], optional = true }
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+sha2 = "0.10"
+base64 = "0.22"
+subtle = "2"
+rand = "0.8"
+uuid = { version = "1", features = ["v4"] }
+chrono = { version = "0.4", features = ["clock"] }
+async-trait = "0.1"
+keyring = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+# Native low-latency video pipeline (feature-gated for Task C-06+)
+ffmpeg-next = { version = "7", optional = true }
+wgpu = { version = "24", optional = true }
+winit = { version = "0.30", optional = true }

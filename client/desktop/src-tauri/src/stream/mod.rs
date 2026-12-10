@@ -1,0 +1,16 @@
+//! SBSP/1 binary stream client (`TCP :8444` over SPKI-pinned TLS 1.3).
+//!
+//! Strictly conforms to `shared/protocols/STREAM_BINARY_PROTOCOL.md`.
+//! Planned implementation:
+//! - Task C-07: Client/Server Hello handshake, 12-byte big-endian frame codec,
+//!   `KEEPALIVE_PING`/`PONG`, bounded(2) drop-stale video channel, and input writer.
+
+/// 4-byte ASCII magic prefix `"SBSP"` (`0x53 0x42 0x53 0x50`).
+pub const SBSP_MAGIC: [u8; 4] = *b"SBSP";
+pub const SBSP_PROTOCOL_MAJOR: u8 = 1;
+pub const SBSP_PROTOCOL_MINOR: u8 = 0;
+pub const SBSP_CLIENT_HELLO_LEN: usize = 48;
+pub const SBSP_SERVER_HELLO_LEN: usize = 24;
+pub const SBSP_FRAME_HEADER_LEN: usize = 12;
+pub const SBSP_MAX_VIDEO_PAYLOAD_BYTES: u32 = 16 * 1024 * 1024;
+pub const SBSP_MAX_CONTROL_PAYLOAD_BYTES: u32 = 64 * 1024;

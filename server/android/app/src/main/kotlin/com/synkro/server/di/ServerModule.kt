@@ -1,0 +1,205 @@
+package com.synkro.server.di
+
+import android.content.Context
+import android.os.Build
+import androidx.room.Room
+import com.synkro.server.BuildConfig
+import com.synkro.server.core.events.InMemorySynkroEventBus
+import com.synkro.server.core.events.SynkroEventBus
+import com.synkro.server.core.server.auth.AuditLogRepository
+import com.synkro.server.core.server.auth.ChallengeService
+import com.synkro.server.core.server.auth.JwtSigningKeyProvider
+import com.synkro.server.core.server.auth.PairedClientRepository
+import com.synkro.server.core.server.auth.PairingApprovalHandler
+import com.synkro.server.core.server.auth.PairingService
+import com.synkro.server.core.server.auth.RefreshTokenRepository
+import com.synkro.server.core.server.auth.TokenService
+import com.synkro.server.core.server.contract.ContractConstants
+import com.synkro.server.core.server.http.SynkroHttpServer
+import com.synkro.server.core.server.http.SynkroServerConfig
+import com.synkro.server.core.server.http.SynkroServerDependencies
+import com.synkro.server.core.server.tls.TlsCertificateProvider
+import com.synkro.server.core.server.ws.WsSessionRegistry
+import com.synkro.server.data.db.AuditLogDao
+import com.synkro.server.data.db.PairedClientDao
+import com.synkro.server.data.db.RefreshTokenFamilyDao
+import com.synkro.server.data.db.RoomAuditLogRepository
+import com.synkro.server.data.db.RoomPairedClientRepository
+import com.synkro.server.data.db.RoomRefreshTokenRepository
+import com.synkro.server.data.db.SynkroDatabase
+import com.synkro.server.data.prefs.PairingApprovalCoordinator
+import com.synkro.server.data.prefs.SynkroPreferences
+import com.synkro.server.tls.AndroidKeystoreJwtKeyProvider
+import com.synkro.server.tls.AndroidKeystoreTlsProvider
+import dagger.Binds
+import dagger.Module
+import dagger.Provides
+import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
+import dagger.hilt.components.SingletonComponent
+import java.time.Clock
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class ServerBindingsModule {
+    @Binds
+    @Singleton
+    abstract fun bindTlsProvider(impl: AndroidKeystoreTlsProvider): TlsCertificateProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindJwtSigningKeyProvider(impl: AndroidKeystoreJwtKeyProvider): JwtSigningKeyProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindPairedClientRepository(impl: RoomPairedClientRepository): PairedClientRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindRefreshTokenRepository(impl: RoomRefreshTokenRepository): RefreshTokenRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindAuditLogRepository(impl: RoomAuditLogRepository): AuditLogRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindPairingApprovalHandler(impl: PairingApprovalCoordinator): PairingApprovalHandler
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object ServerProvidesModule {
+
+    @Provides
+    @Singleton
+    fun provideClock(): Clock = Clock.systemUTC()
+
+    @Provides
+    @Singleton
+    fun provideSynkroDatabase(@ApplicationContext context: Context): SynkroDatabase =
+        Room.databaseBuilder(
+            context,
+            SynkroDatabase::class.java,
+            SynkroDatabase.DATABASE_NAME,
+        ).build()
+
+    @Provides
+    fun providePairedClientDao(db: SynkroDatabase): PairedClientDao = db.pairedClientDao()
+
+    @Provides
+    fun provideRefreshTokenFamilyDao(db: SynkroDatabase): RefreshTokenFamilyDao =
+        db.refreshTokenFamilyDao()
+
+    @Provides
+    fun provideAuditLogDao(db: SynkroDatabase): AuditLogDao = db.auditLogDao()
+
+    @Provides
+    @Singleton
+    fun provideEventBus(clock: Clock): SynkroEventBus = InMemorySynkroEventBus(
+        capacity = InMemorySynkroEventBus.DEFAULT_RING_BUFFER_CAPACITY,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideWsSessionRegistry(clock: Clock): WsSessionRegistry = WsSessionRegistry(clock = clock)
+
+    @Provides
+    @Singleton
+    fun provideServerConfig(
+        preferences: SynkroPreferences,
+        clock: Clock,
+    ): SynkroServerConfig = SynkroServerConfig(
+        deviceId = preferences.deviceId,
+        deviceName = Build.MODEL ?: "Android Device",
+        serverVersion = BuildConfig.VERSION_NAME,
+        bindHost = "0.0.0.0",
+        port = ContractConstants.DEFAULT_HTTPS_PORT,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideTokenService(
+        config: SynkroServerConfig,
+        signingKeyProvider: JwtSigningKeyProvider,
+        pairedClientRepository: PairedClientRepository,
+        refreshTokenRepository: RefreshTokenRepository,
+        auditLogRepository: AuditLogRepository,
+        wsSessionRegistry: WsSessionRegistry,
+        clock: Clock,
+    ): TokenService = TokenService(
+        deviceId = config.deviceId,
+        signingKeyProvider = signingKeyProvider,
+        pairedClientRepository = pairedClientRepository,
+        refreshTokenRepository = refreshTokenRepository,
+        auditLogRepository = auditLogRepository,
+        revocationListener = wsSessionRegistry,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun providePairingService(
+        config: SynkroServerConfig,
+        tlsProvider: TlsCertificateProvider,
+        pairedClientRepository: PairedClientRepository,
+        tokenService: TokenService,
+        auditLogRepository: AuditLogRepository,
+        approvalHandler: PairingApprovalHandler,
+        clock: Clock,
+    ): PairingService = PairingService(
+        deviceId = config.deviceId,
+        deviceName = config.deviceName,
+        spkiSha256Provider = { tlsProvider.spkiSha256 },
+        pairedClientRepository = pairedClientRepository,
+        tokenService = tokenService,
+        auditLogRepository = auditLogRepository,
+        approvalHandler = approvalHandler,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideChallengeService(
+        pairedClientRepository: PairedClientRepository,
+        tokenService: TokenService,
+        auditLogRepository: AuditLogRepository,
+        clock: Clock,
+    ): ChallengeService = ChallengeService(
+        pairedClientRepository = pairedClientRepository,
+        tokenService = tokenService,
+        auditLogRepository = auditLogRepository,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideServerDependencies(
+        config: SynkroServerConfig,
+        pairingService: PairingService,
+        tokenService: TokenService,
+        challengeService: ChallengeService,
+        eventBus: SynkroEventBus,
+        wsSessionRegistry: WsSessionRegistry,
+    ): SynkroServerDependencies = SynkroServerDependencies(
+        config = config,
+        pairingService = pairingService,
+        tokenService = tokenService,
+        challengeService = challengeService,
+        eventBus = eventBus,
+        wsSessionRegistry = wsSessionRegistry,
+    )
+
+    @Provides
+    @Singleton
+    fun provideSynkroHttpServer(
+        dependencies: SynkroServerDependencies,
+        tlsProvider: TlsCertificateProvider,
+    ): SynkroHttpServer = SynkroHttpServer(
+        dependencies = dependencies,
+        tlsProvider = tlsProvider,
+    )
+}
