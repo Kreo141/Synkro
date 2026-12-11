@@ -13,8 +13,9 @@
 | **C-02** | Rust `rustls` SPKI-pinned HTTP client & OS keychain credential store | **CI Verified (Green)** | Passed `rust-headless-tests` & `tauri-desktop-check` on Linux + Windows. |
 | **C-03** | Rust pairing flow, JWT auto-refresh coalescing & Ed25519 challenge fallback | **CI Verified (Green)** | Passed `rust-headless-tests` & `tauri-desktop-check` on Linux + Windows. |
 | **C-04** | Rust WSS client with exponential backoff, heartbeat & `resume_from_seq` | **CI Verified (Green)** | Passed `rust-headless-tests` & `tauri-desktop-check` on Linux + Windows. |
-| **C-05** | Desktop Pairing Wizard, Device Switcher & Capability Banner UI | **Authored (Pending Checkpoint 3 CI Run)** | Node v26 native TS QR URI tests + Rust static audit passed locally; full `tsc`/`vitest`/`vite build` & `cargo test` awaiting GitHub Actions CI run. |
-| **C-06** | Spike — Rust `ffmpeg-next` (VA-API / D3D11VA / SW) + `wgpu` NV12 window prototype | **Authored (Pending Checkpoint 3 CI Run & Manual GPU Smoke Check)** | Static Rust audit + golden SBSP Annex-B byte offset checks passed locally; headless `decoder::` & `viewport::` tests ready for CI (`--no-default-features`); `native-video` GPU spike ready for manual smoke run on Linux/Windows hosts with LGPL FFmpeg. |
+| **C-05** | Desktop Pairing Wizard, Device Switcher & Capability Banner UI | **CI Verified (Green)** | Passed `frontend-check`, `rust-headless-tests`, and `tauri-desktop-check` (`1817a08`) on `ubuntu-latest` & `windows-latest`. |
+| **C-06** | Spike — Rust `ffmpeg-next` (VA-API / D3D11VA / SW) + `wgpu` NV12 window prototype | **CI Verified (Headless Green; GPU Smoke Harness Ready)** | Passed `rust-headless-tests` (`decoder::` & `viewport::`) and `tauri-desktop-check` (`1817a08`) on Linux & Windows; `native-video` `mirror_spike` ready for manual GPU run. |
+| **IG-1 / I-01** | Live Kotlin `:core-server` ↔ Rust Desktop E2E Integration Test Suite | **Authored (Ready for `.github/workflows/integration-m1.yml`)** | Static Rust audit passed across all 20 `.rs` files; `#[ignore]` integration test in `src-tauri/tests/m1_e2e_integration.rs` ready for live CI gate. |
 
 ---
 
@@ -88,7 +89,16 @@
 - **Checkpoint 2 Run 1:** Rust core library compiled cleanly on Linux + Windows; fixed `tsconfig.json` `TS6306`/`TS6310`, `net/tls.rs` private `DigitallySignedStruct::new`, and 3 compiler warnings (`ring` deprecation wrapper, unused `heartbeat_ms` initial assignment, top-level Tauri commands).
 - **Checkpoint 2 Run 2:** `frontend-check` (Linux + Windows), `rust-headless-tests` (Linux + Windows), and `tauri-desktop-check` (Linux) passed; added 4,286-byte Windows `src-tauri/icons/icon.ico` + `tauri.conf.json` entry.
 - **Checkpoint 2 Run 3:** 100% **GREEN** across `ubuntu-latest` and `windows-latest`.
-- **Checkpoint 3 (C-05 + C-06):** Ready for GitHub Actions CI run (`frontend-check`, `rust-headless-tests`, `tauri-desktop-check`).
+- **Checkpoint 3 (`1817a08`):** 100% **GREEN** across `frontend-check`, `rust-headless-tests`, and `tauri-desktop-check` on `ubuntu-latest` and `windows-latest`.
+- **Milestone 1 Integration Gate (`IG-1` / `I-01`):**
+  - Added `src-tauri/tests/m1_e2e_integration.rs` (`#[ignore = "Requires live Kotlin Synkro E2E server (SYNKRO_E2E_READY_FILE)"]`) exercising the real production Desktop Rust client (`SynkroHttpClient`, `SpkiPinnedVerifier`, `InMemoryCredentialStore`, `AuthManager`, `WsClient`, `SyncManager`) against the live Kotlin `:core-server` harness across all 6 phases:
+    1. Wrong SPKI rejection, pinned TLS 1.3 `/health`, `401 AUTH_REQUIRED`, `426 INVALID_PROTOCOL_VERSION`.
+    2. Cross-app `synkro://pair?...` QR URI validation, denied pairing (`403 PAIRING_REJECTED`), approved pairing (`201 Created`) + authenticated `/device/status` & `/capabilities`.
+    3. Refresh token rotation, Ed25519 challenge-response (`/auth/challenge` → sign decoded 32-byte nonce → `/auth/verify`), and stale refresh-token reuse detection (`401 REFRESH_TOKEN_REVOKED`) + family revocation.
+    4. Full-duplex WSS `/ws/v1/events`: `auth.ok`, live `ping`/`pong` RTT, live `capability.changed` caching, sudden `/control/drop-ws` + 3-event `resume_from_seq` replay in exact monotonic order, and 510-event offline overflow triggering `GapDetected` + `sync.required` (`buffer_overflow`).
+    5. Self-revocation (`POST /auth/revoke` → `4003 CLIENT_REVOKED` → `DeviceConnectionState::Revoked`) and Owner Kill Switch (`server.shutting_down` + `4005 SERVER_STOPPED_BY_OWNER` → `DeviceConnectionState::OwnerStopped`).
+    6. Pairing brute-force lockout (`429 PAIRING_LOCKED`) run last.
+  - Fixed two subtle `WsClient` issues in `src-tauri/src/net/ws.rs` uncovered while wiring live E2E: lowered `MIN_HEARTBEAT_INTERVAL_MS` from `5000` to `250` ms (so server-negotiated `1000ms` heartbeat intervals work without triggering server `4002 HEARTBEAT_TIMEOUT`), and guarded `cmd_rx.recv()` / `shutdown_rx.changed()` in `tokio::select!` so dropped control/shutdown senders never busy-spin.
 
 ---
 

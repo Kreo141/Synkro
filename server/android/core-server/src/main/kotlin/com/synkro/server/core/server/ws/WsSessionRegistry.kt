@@ -78,6 +78,20 @@ class WsSessionRegistry(
         }
     }
 
+    suspend fun disconnectAll(
+        closeCode: Short,
+        reason: String,
+    ): Int {
+        val snapshot = sessions.values.toList()
+        for (managed in snapshot) {
+            runCatching {
+                managed.webSocketSession.close(CloseReason(closeCode, reason))
+            }
+            unregister(managed.sessionId)
+        }
+        return snapshot.size
+    }
+
     suspend fun shutdownAll(
         reason: WsShutdownReason = WsShutdownReason.OWNER_KILL_SWITCH,
         reconnectAfterMs: Long? = null,

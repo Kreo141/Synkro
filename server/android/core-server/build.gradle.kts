@@ -41,3 +41,13 @@ tasks.register("testDebugUnitTest") {
     description = "Alias for JVM unit tests to match Android module verification commands."
     dependsOn(tasks.test)
 }
+
+tasks.register<JavaExec>("runM1IntegrationServer") {
+    group = "verification"
+    description = "Boots the live TLS 1.3 + Ktor CIO M1 E2E integration server harness (test-only)."
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("com.synkro.server.core.server.e2e.M1IntegrationServerMainKt")
+    providers.environmentVariablesPrefixedBy("SYNKRO_E2E_").get().forEach { (key, value) ->
+        environment(key, value)
+    }
+}

@@ -44,7 +44,8 @@ use crate::net::tls::{build_tls13_pinned_ws_config, TlsPinError};
 use crate::net::DeviceEndpoint;
 
 pub const DEFAULT_HEARTBEAT_INTERVAL_MS: u64 = 15_000;
-pub const MIN_HEARTBEAT_INTERVAL_MS: u64 = 5_000;
+/// Safety floor preventing zero-interval spin loops while honoring fast test intervals (e.g. 1000ms).
+pub const MIN_HEARTBEAT_INTERVAL_MS: u64 = 250;
 pub const DEFAULT_PONG_TIMEOUT: Duration = Duration::from_secs(5);
 pub const AUTH_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 pub const PROACTIVE_REFRESH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
@@ -680,6 +681,7 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
         refresh_check_interval.tick().await;
 
         let mut pong_deadline: Option<Instant> = None;
+        let mut cmd_closed = false;
 
         loop {
             let pong_sleep = async {
@@ -690,8 +692,8 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
             };
 
             tokio::select! {
-                _ = shutdown_rx.changed() => {
-                    if *shutdown_rx.borrow() {
+                res = shutdown_rx.changed() => {
+                    if res.is_err() || *shutdown_rx.borrow() {
                         let _ = write.send(Message::Close(None)).await;
                         return SessionOutcome::Shutdown;
                     }
@@ -747,7 +749,11 @@ impl<C: AuthApiClient + 'static, S: CredentialStore + 'static> WsClient<C, S> {
                     }
                 }
 
-                Some(cmd) = cmd_rx.recv() => {
+                cmd_opt = cmd_rx.recv(), if !cmd_closed => {
+                    let Some(cmd) = cmd_opt else {
+                        cmd_closed = true;
+                        continue;
+                    };
                     let outbound_json = match cmd {
                         WsControlCommand::Subscribe(topics) => {
                             self.config.subscriptions = topics.clone();
@@ -868,7 +874,7 @@ enum SessionOutcome {
 async fn sleep_or_shutdown(delay: Duration, shutdown_rx: &mut watch::Receiver<bool>) -> bool {
     tokio::select! {
         _ = time::sleep(delay) => false,
-        _ = shutdown_rx.changed() => *shutdown_rx.borrow(),
+        res = shutdown_rx.changed() => res.is_err() || *shutdown_rx.borrow(),
     }
 }
 

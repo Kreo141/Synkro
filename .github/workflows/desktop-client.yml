@@ -128,5 +128,23 @@ jobs:
         with:
           workspaces: client/desktop/src-tauri
 
-      - name: Verify full Tauri v2 Rust compilation
-        run: cargo check --manifest-path client/desktop/src-tauri/Cargo.toml
+      - name: Build standalone Tauri v2 Desktop binary (embedded frontend)
+        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml
+
+      - name: Upload Linux Desktop binary artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synkro-desktop-linux
+          path: client/desktop/src-tauri/target/release/synkro-desktop
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Upload Windows Desktop binary artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synkro-desktop-windows
+          path: client/desktop/src-tauri/target/release/synkro-desktop.exe
+          retention-days: 14
+          if-no-files-found: error
