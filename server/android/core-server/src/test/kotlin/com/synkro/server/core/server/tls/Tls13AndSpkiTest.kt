@@ -80,6 +80,12 @@ class Tls13AndSpkiTest {
             bindAddress = InetAddress.getLoopbackAddress(),
             port = 0,
         )
+        // Verify protocol is strictly TLSv1.3 while retaining ECDSA discovery suites for Conscrypt
+        assertArrayEquals(arrayOf(Tls13Config.PROTOCOL_TLS_1_3), serverSocket.enabledProtocols)
+        val enabledCiphers = serverSocket.enabledCipherSuites.toSet()
+        assertTrue(Tls13Config.ALLOWED_CIPHER_SUITES.any { it in enabledCiphers })
+        assertTrue(Tls13Config.CONSCRYPT_ECDSA_KEYTYPE_CIPHERS.any { it in enabledCiphers })
+
         val executor = Executors.newSingleThreadExecutor()
         try {
             executor.submit {

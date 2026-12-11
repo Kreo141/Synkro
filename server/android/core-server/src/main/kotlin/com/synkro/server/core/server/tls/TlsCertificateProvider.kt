@@ -120,6 +120,20 @@ object Tls13Config {
         "TLS_AES_128_GCM_SHA256",
     )
 
+    /**
+     * Retained in `enabledCipherSuites` solely so Android Conscrypt's `NativeSsl.getCipherKeyTypes()`
+     * resolves `"EC"` and loads the server's ECDSA certificate during TLS 1.3 handshakes.
+     * In Conscrypt/BoringSSL, `SSL_get_ciphers()` omits TLS 1.3 suites (`TLS_AES_*`, `TLS_CHACHA20_*`),
+     * so passing ONLY TLS 1.3 suite names makes `getCipherKeyTypes()` return empty and aborts every
+     * handshake with `internal_error (80)`. Because `enabledProtocols` is strictly `["TLSv1.3"]`,
+     * TLS 1.2 and below can never be negotiated.
+     */
+    internal val CONSCRYPT_ECDSA_KEYTYPE_CIPHERS: List<String> = listOf(
+        "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+        "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+        "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+    )
+
     fun createServerSslContext(provider: TlsCertificateProvider): SSLContext {
         val context = SSLContext.getInstance(PROTOCOL_TLS_1_3)
         context.init(provider.keyManagers, null, SecureRandom())
@@ -139,13 +153,19 @@ object Tls13Config {
         return socket
     }
 
+    /**
+     * Enforces TLS 1.3 exclusively via `enabledProtocols = arrayOf("TLSv1.3")` while keeping
+     * ECDSA key-type discovery suites enabled for Conscrypt `NativeSsl.configureServerCertificate()`.
+     */
     fun configureStrictTls13(socket: SSLServerSocket) {
         socket.enabledProtocols = arrayOf(PROTOCOL_TLS_1_3)
         val supported = socket.supportedCipherSuites.toSet()
-        val enabledCiphers = ALLOWED_CIPHER_SUITES.filter { it in supported }
-        require(enabledCiphers.isNotEmpty()) {
+        val tls13Ciphers = ALLOWED_CIPHER_SUITES.filter { it in supported }
+        require(tls13Ciphers.isNotEmpty()) {
             "No required TLS 1.3 cipher suites supported by JSSE provider."
         }
+        val enabledCiphers = (ALLOWED_CIPHER_SUITES + CONSCRYPT_ECDSA_KEYTYPE_CIPHERS)
+            .filter { it in supported }
         socket.enabledCipherSuites = enabledCiphers.toTypedArray()
         socket.needClientAuth = false
         socket.wantClientAuth = false

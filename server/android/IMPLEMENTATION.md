@@ -86,6 +86,10 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
   - Promoted `bouncycastle-bcpkix` to `implementation` in `:core-server`, added platform-JCA `EcSelfSignedCertGenerator` (`EcTlsIdentity` + PKCS12 export/load without `.setProvider("BC")`), and reused it in `JvmEphemeralTlsProvider`.
   - Hardened `AndroidKeystoreTlsProvider` (`app`) to wrap a standard ECDSA P-256 PKCS12 blob at rest inside `context.noBackupFilesDir` (`synkro_server_tls_p256_v3.p12.enc`) using a hardware-backed `AndroidKeyStore` AES-256-GCM wrapping key (`synkro_server_tls_wrap_aes256_v1`), cleaning up legacy `v1`/`v2` entries and eliminating OEM KeyMint/StrongBox `CryptoUpcalls` failures.
   - Added unit tests in `Tls13AndSpkiTest.kt` for `"GENERIC"` / `"UNKNOWN"` alias selection and `EcSelfSignedCertGenerator` PKCS12 round-trip live TLS 1.3 handshake.
+- **Real-Device `IG-1` Root-Cause Fix (Conscrypt `NativeSsl.getCipherKeyTypes()` + Android Logcat Callback):**
+  - Root cause traced on physical `Infinix_X6853` (`10.1.1.10:8443`) via Conscrypt `NativeSsl.java`: BoringSSL omits TLS 1.3 cipher suites from `SSL_get_ciphers()`, so restricting `enabledCipherSuites` exclusively to TLS 1.3 names caused `getCipherKeyTypes()` to return empty `[]` and skip loading any server certificate (`internal_error (80)`).
+  - Updated `Tls13Config.configureStrictTls13` (`TlsCertificateProvider.kt`) to retain `CONSCRYPT_ECDSA_KEYTYPE_CIPHERS` alongside `ALLOWED_CIPHER_SUITES` while keeping `enabledProtocols = arrayOf("TLSv1.3")` strictly TLS 1.3-only (verified in `Tls13AndSpkiTest.kt`).
+  - Added `onTlsHandshakeFailure: (Throwable) -> Unit = {}` callback to `SynkroHttpServer` and wired `android.util.Log.w("SynkroHttpServer", ...)` in `ServerModule.kt` so Android Logcat always surfaces TLS handshake errors despite SLF4J NOP binding.
 
 ### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.

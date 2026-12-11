@@ -33,6 +33,7 @@ import javax.net.ssl.SSLSocket
 class SynkroHttpServer(
     private val dependencies: SynkroServerDependencies,
     private val tlsProvider: TlsCertificateProvider,
+    private val onTlsHandshakeFailure: (Throwable) -> Unit = {},
 ) {
     private val logger = LoggerFactory.getLogger(SynkroHttpServer::class.java)
     private val running = AtomicBoolean(false)
@@ -137,6 +138,7 @@ class SynkroHttpServer(
                     ex.toString(),
                     ex,
                 )
+                runCatching { onTlsHandshakeFailure(ex) }
                 return
             }
 

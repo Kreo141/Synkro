@@ -2,6 +2,7 @@ package com.synkro.server.di
 
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import androidx.room.Room
 import com.synkro.server.BuildConfig
 import com.synkro.server.core.events.InMemorySynkroEventBus
@@ -274,5 +275,8 @@ object ServerProvidesModule {
     ): SynkroHttpServer = SynkroHttpServer(
         dependencies = dependencies,
         tlsProvider = tlsProvider,
+        onTlsHandshakeFailure = { ex ->
+            Log.w("SynkroHttpServer", "TLS 1.3 handshake failed: ${ex.message}", ex)
+        },
     )
 }
