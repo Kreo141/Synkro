@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import com.synkro.server.MainActivity
@@ -90,6 +91,8 @@ class SynkroCoreService : Service() {
                 runCatching {
                     httpServer.start()
                     updateNotification(connectedClients = wsSessionRegistry.activeSessionCount.value)
+                }.onFailure { ex ->
+                    Log.e(TAG, "Failed to start Synkro TLS 1.3 server", ex)
                 }
             }
         }
@@ -189,6 +192,7 @@ class SynkroCoreService : Service() {
     }
 
     companion object {
+        private const val TAG: String = "SynkroCoreService"
         const val ACTION_START_SERVER: String = "com.synkro.server.action.START_SERVER"
         const val ACTION_STOP_SERVER: String = "com.synkro.server.action.STOP_SERVER"
         const val NOTIFICATION_CHANNEL_ID: String = "synkro_core_server_channel"

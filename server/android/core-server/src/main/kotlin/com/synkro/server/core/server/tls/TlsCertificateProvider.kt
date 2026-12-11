@@ -1,22 +1,89 @@
 package com.synkro.server.core.server.tls
 
 import java.net.InetAddress
+import java.net.Socket
 import java.security.MessageDigest
+import java.security.Principal
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.Base64
-import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLServerSocket
+import javax.net.ssl.X509ExtendedKeyManager
 
 /**
  * Pure-JVM abstraction supplying the server's persistent ECDSA P-256 X.509 certificate,
- * KeyManagerFactory, and canonical SPKI SHA-256 fingerprint for TLS 1.3 pinning.
+ * KeyManagers, and canonical SPKI SHA-256 fingerprint for TLS 1.3 pinning.
  */
 interface TlsCertificateProvider {
-    val keyManagerFactory: KeyManagerFactory
+    val keyManagers: Array<KeyManager>
     val serverCertificate: X509Certificate
     val spkiSha256: String
+}
+
+/**
+ * Single-alias X509ExtendedKeyManager pinned strictly to one ECDSA server keypair and certificate
+ * chain. Avoids `KeyManagerFactory.init(androidKeyStore, null)` ambiguities when AndroidKeyStore
+ * holds multiple aliases (e.g., separate TLS and JWT signing keys) and handles Conscrypt/JSSE
+ * EC key-type identifiers ("EC", "EC_EC", "ECDSA").
+ */
+class SingleAliasX509ExtendedKeyManager(
+    private val alias: String,
+    private val privateKey: PrivateKey,
+    certificateChain: Array<X509Certificate>,
+) : X509ExtendedKeyManager() {
+    init {
+        require(alias.isNotBlank()) { "TLS key alias must not be blank" }
+        require(certificateChain.isNotEmpty()) { "TLS certificate chain must not be empty" }
+    }
+
+    private val chain: Array<X509Certificate> = certificateChain.clone()
+
+    override fun chooseClientAlias(
+        keyType: Array<out String>?,
+        issuers: Array<out Principal>?,
+        socket: Socket?,
+    ): String? = null
+
+    override fun chooseEngineClientAlias(
+        keyType: Array<out String>?,
+        issuers: Array<out Principal>?,
+        engine: SSLEngine?,
+    ): String? = null
+
+    override fun getClientAliases(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+    ): Array<String>? = null
+
+    override fun getServerAliases(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+    ): Array<String>? = if (matchesEcKeyType(keyType)) arrayOf(alias) else null
+
+    override fun chooseServerAlias(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+        socket: Socket?,
+    ): String? = if (matchesEcKeyType(keyType)) alias else null
+
+    override fun chooseEngineServerAlias(
+        keyType: String?,
+        issuers: Array<out Principal>?,
+        engine: SSLEngine?,
+    ): String? = if (matchesEcKeyType(keyType)) alias else null
+
+    override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
+        if (alias == this.alias) chain.clone() else null
+
+    override fun getPrivateKey(alias: String?): PrivateKey? =
+        if (alias == this.alias) privateKey else null
+
+    private fun matchesEcKeyType(keyType: String?): Boolean =
+        keyType != null && keyType.startsWith("EC", ignoreCase = true)
 }
 
 /**
@@ -53,7 +120,7 @@ object Tls13Config {
 
     fun createServerSslContext(provider: TlsCertificateProvider): SSLContext {
         val context = SSLContext.getInstance(PROTOCOL_TLS_1_3)
-        context.init(provider.keyManagerFactory.keyManagers, null, SecureRandom())
+        context.init(provider.keyManagers, null, SecureRandom())
         return context
     }
 

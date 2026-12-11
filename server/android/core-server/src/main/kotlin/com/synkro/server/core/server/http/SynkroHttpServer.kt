@@ -130,7 +130,13 @@ class SynkroHttpServer(
             runCatching {
                 external.tcpNoDelay = true
                 external.startHandshake()
-            }.onFailure {
+            }.onFailure { ex ->
+                logger.warn(
+                    "TLS 1.3 handshake failed from {}: {}",
+                    external.remoteSocketAddress,
+                    ex.toString(),
+                    ex,
+                )
                 return
             }
 

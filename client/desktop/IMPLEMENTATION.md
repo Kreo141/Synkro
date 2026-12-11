@@ -99,6 +99,9 @@
     5. Self-revocation (`POST /auth/revoke` → `4003 CLIENT_REVOKED` → `DeviceConnectionState::Revoked`) and Owner Kill Switch (`server.shutting_down` + `4005 SERVER_STOPPED_BY_OWNER` → `DeviceConnectionState::OwnerStopped`).
     6. Pairing brute-force lockout (`429 PAIRING_LOCKED`) run last.
   - Fixed two subtle `WsClient` issues in `src-tauri/src/net/ws.rs` uncovered while wiring live E2E: lowered `MIN_HEARTBEAT_INTERVAL_MS` from `5000` to `250` ms (so server-negotiated `1000ms` heartbeat intervals work without triggering server `4002 HEARTBEAT_TIMEOUT`), and guarded `cmd_rx.recv()` / `shutdown_rx.changed()` in `tokio::select!` so dropped control/shutdown senders never busy-spin.
+- **Real-Device `IG-1` Fixes (Standalone Binary & Transport Diagnostics):**
+  - `src-tauri/Cargo.toml`: Added `custom-protocol = ["desktop-shell", "tauri?/custom-protocol"]` so `cargo build --release --features custom-protocol` and `pnpm tauri build --no-bundle` embed `../dist` into the standalone executable instead of loading `devUrl` (`http://localhost:1420`), without altering `--no-default-features` or default `desktop-shell` builds.
+  - `src-tauri/src/net/http.rs`: Added `pub fn format_error_chain(err: &dyn std::error::Error) -> String` (walking `.source()` with consecutive-duplicate deduplication) and replaced all 13 `SynkroClientError::Transport(e.to_string())` call sites so nested TLS alerts, SPKI mismatch details, and TCP errors surface clearly to the Desktop UI (`PairingWizard` / logs), plus unit test coverage for multi-level error chains.
 
 ---
 

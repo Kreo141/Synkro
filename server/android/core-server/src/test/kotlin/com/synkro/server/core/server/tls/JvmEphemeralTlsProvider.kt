@@ -7,12 +7,14 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
+import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Date
+import javax.net.ssl.KeyManager
 import javax.net.ssl.KeyManagerFactory
 
 /**
@@ -24,11 +26,13 @@ class JvmEphemeralTlsProvider(
     private val keyPassword = CharArray(0)
     private val cert: X509Certificate
     private val kmf: KeyManagerFactory
+    internal val privateKey: PrivateKey
 
     init {
         val kpg = KeyPairGenerator.getInstance("EC")
         kpg.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
         val keyPair = kpg.generateKeyPair()
+        privateKey = keyPair.private
 
         val now = Instant.now()
         val subject = X500Name("CN=$commonName")
@@ -53,8 +57,11 @@ class JvmEphemeralTlsProvider(
         }
     }
 
-    override val keyManagerFactory: KeyManagerFactory
+    val keyManagerFactory: KeyManagerFactory
         get() = kmf
+
+    override val keyManagers: Array<KeyManager>
+        get() = kmf.keyManagers
 
     override val serverCertificate: X509Certificate
         get() = cert

@@ -32,6 +32,22 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Blocking `POST /api/v1/auth/pair` awaits owner approval for up to 60s on Android (`408 PAIRING_TIMEOUT`).
 pub const PAIRING_REQUEST_TIMEOUT: Duration = Duration::from_secs(70);
 
+/// Formats an error together with its full `.source()` chain so nested TLS alerts,
+/// SPKI mismatch reasons, and TCP socket diagnostics are preserved instead of truncated.
+#[must_use]
+pub fn format_error_chain(err: &dyn std::error::Error) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut current: Option<&dyn std::error::Error> = Some(err);
+    while let Some(e) = current {
+        let msg = e.to_string();
+        if !msg.is_empty() && parts.last().map(String::as_str) != Some(msg.as_str()) {
+            parts.push(msg);
+        }
+        current = e.source();
+    }
+    parts.join(": ")
+}
+
 #[derive(Debug, Error)]
 pub enum SynkroClientError {
     #[error("TLS SPKI pinning error: {0}")]
@@ -124,7 +140,7 @@ impl SynkroHttpClient {
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
             .timeout(DEFAULT_REQUEST_TIMEOUT)
             .build()
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
 
         Ok(Self {
             endpoint,
@@ -159,7 +175,7 @@ impl SynkroHttpClient {
         headers.insert(
             HeaderName::from_static("x-synkro-client-version"),
             HeaderValue::from_str(&self.client_version)
-                .map_err(|e| SynkroClientError::Transport(e.to_string()))?,
+                .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?,
         );
         headers.insert(
             HeaderName::from_static("x-synkro-protocol-version"),
@@ -169,7 +185,7 @@ impl SynkroHttpClient {
         headers.insert(
             HeaderName::from_static("x-request-id"),
             HeaderValue::from_str(&request_id)
-                .map_err(|e| SynkroClientError::Transport(e.to_string()))?,
+                .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?,
         );
 
         debug_assert_eq!(SYNKRO_CLIENT_VERSION_HEADER, "X-Synkro-Client-Version");
@@ -197,7 +213,7 @@ impl SynkroHttpClient {
         let body_bytes = response
             .bytes()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
 
         if status.is_success() {
             let parsed = serde_json::from_slice::<T>(&body_bytes)?;
@@ -218,7 +234,7 @@ impl SynkroHttpClient {
         let body_bytes = response
             .bytes()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         Err(parse_error_response(status, &body_bytes))
     }
 
@@ -251,7 +267,7 @@ impl SynkroHttpClient {
             .headers(headers)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -267,7 +283,7 @@ impl SynkroHttpClient {
             .json(req)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -285,7 +301,7 @@ impl SynkroHttpClient {
             .json(req)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -303,7 +319,7 @@ impl SynkroHttpClient {
             .json(req)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -321,7 +337,7 @@ impl SynkroHttpClient {
             .json(req)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -338,7 +354,7 @@ impl SynkroHttpClient {
             .headers(headers)
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_empty_response(resp).await
     }
 
@@ -387,7 +403,7 @@ impl SynkroHttpClient {
         let resp = req_builder
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_json_response(resp).await
     }
 
@@ -412,7 +428,7 @@ impl SynkroHttpClient {
         let resp = req_builder
             .send()
             .await
-            .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_empty_response(resp).await
     }
 }
@@ -516,5 +532,49 @@ mod tests {
         let auth = headers.get(AUTHORIZATION).unwrap();
         assert!(auth.is_sensitive());
         assert_eq!(auth.to_str().unwrap(), "Bearer jwt-secret-token");
+    }
+
+    #[test]
+    fn formats_multi_level_error_source_chain_without_consecutive_duplicates() {
+        #[derive(Debug)]
+        struct ChainErr {
+            msg: &'static str,
+            cause: Option<Box<ChainErr>>,
+        }
+
+        impl std::fmt::Display for ChainErr {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str(self.msg)
+            }
+        }
+
+        impl std::error::Error for ChainErr {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                self.cause
+                    .as_deref()
+                    .map(|e| e as &(dyn std::error::Error + 'static))
+            }
+        }
+
+        let err = ChainErr {
+            msg: "error sending request for url (https://100.88.12.34:8443/api/v1/health)",
+            cause: Some(Box::new(ChainErr {
+                msg: "client error (Connect)",
+                cause: Some(Box::new(ChainErr {
+                    msg: "client error (Connect)",
+                    cause: Some(Box::new(ChainErr {
+                        msg: "server SPKI pin mismatch (expected sha256:aaa, got sha256:bbb)",
+                        cause: None,
+                    })),
+                })),
+            })),
+        };
+
+        let transport_err = SynkroClientError::Transport(format_error_chain(&err));
+        let rendered = transport_err.to_string();
+        assert_eq!(
+            rendered,
+            "HTTP transport error: error sending request for url (https://100.88.12.34:8443/api/v1/health): client error (Connect): server SPKI pin mismatch (expected sha256:aaa, got sha256:bbb)"
+        );
     }
 }

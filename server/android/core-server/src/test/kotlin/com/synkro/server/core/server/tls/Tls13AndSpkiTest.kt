@@ -1,6 +1,8 @@
 package com.synkro.server.core.server.tls
 
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,6 +12,7 @@ import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.TrustManager
@@ -100,6 +103,68 @@ class Tls13AndSpkiTest {
                     ssl.startHandshake()
                 }
             }
+        } finally {
+            serverSocket.close()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `SingleAliasX509ExtendedKeyManager completes live TLS 1_3 handshake with pinned SPKI`() {
+        val base = JvmEphemeralTlsProvider("Synkro SingleAlias Test")
+        val alias = "synkro_server_tls_p256_v2"
+        val keyManager = SingleAliasX509ExtendedKeyManager(
+            alias = alias,
+            privateKey = base.privateKey,
+            certificateChain = arrayOf(base.serverCertificate),
+        )
+
+        // Verify key-type matching and alias isolation
+        assertEquals(alias, keyManager.chooseServerAlias("EC", null, null))
+        assertEquals(alias, keyManager.chooseServerAlias("EC_EC", null, null))
+        assertEquals(alias, keyManager.chooseEngineServerAlias("ECDSA", null, null))
+        assertArrayEquals(arrayOf(alias), keyManager.getServerAliases("EC", null))
+        assertNull(keyManager.chooseServerAlias("RSA", null, null))
+        assertNull(keyManager.getServerAliases("RSA", null))
+        assertNull(keyManager.getPrivateKey("other_alias"))
+        assertNull(keyManager.getCertificateChain("other_alias"))
+        assertNull(keyManager.chooseClientAlias(arrayOf("EC"), null, null))
+
+        val singleAliasProvider = object : TlsCertificateProvider {
+            override val keyManagers: Array<KeyManager> = arrayOf(keyManager)
+            override val serverCertificate: X509Certificate = base.serverCertificate
+            override val spkiSha256: String = base.spkiSha256
+        }
+
+        val serverSocket = Tls13Config.createServerSocket(
+            provider = singleAliasProvider,
+            bindAddress = InetAddress.getLoopbackAddress(),
+            port = 0,
+        )
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val serverFuture = executor.submit<String> {
+                serverSocket.accept().use { accepted ->
+                    val ssl = accepted as SSLSocket
+                    ssl.startHandshake()
+                    ssl.session.protocol
+                }
+            }
+
+            val clientContext = trustAllClientContext("TLSv1.3")
+            val clientSocket = clientContext.socketFactory.createSocket(
+                InetAddress.getLoopbackAddress(),
+                serverSocket.localPort,
+            ) as SSLSocket
+            clientSocket.enabledProtocols = arrayOf("TLSv1.3")
+            clientSocket.use { ssl ->
+                ssl.startHandshake()
+                assertEquals("TLSv1.3", ssl.session.protocol)
+                val peerCert = ssl.session.peerCertificates.first() as X509Certificate
+                assertEquals(singleAliasProvider.spkiSha256, SpkiFingerprint.compute(peerCert))
+            }
+
+            assertEquals("TLSv1.3", serverFuture.get(5, TimeUnit.SECONDS))
         } finally {
             serverSocket.close()
             executor.shutdownNow()

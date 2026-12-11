@@ -75,6 +75,11 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
   - Added test-only `core-server/src/test/kotlin/com/synkro/server/core/server/e2e/M1IntegrationServerMain.kt` booting real `SynkroHttpServer` (strict TLS 1.3 + Ktor CIO, `heartbeatIntervalMs = 1000`), writing atomic `SYNKRO_E2E_READY_FILE`, and serving loopback control endpoints (`/control/open-pairing`, `/control/set-approval`, `/control/emit-capability-changed`, `/control/emit-burst`, `/control/drop-ws`, `/control/kill-switch`, `/control/shutdown`).
   - Added `M1IntegrationServerHarnessTest.kt` (live TLS 1.3 `GET /api/v1/health` + atomic ready file + all 7 control endpoints).
   - Registered `:core-server:runM1IntegrationServer` (`JavaExec` using `test` runtimeClasspath, forwarding `SYNKRO_E2E_*` env vars via configuration-cache-safe `providers.environmentVariablesPrefixedBy`).
+- **Real-Device `IG-1` TLS 1.3 Fix (`tlsv1 alert internal error` on Android Conscrypt/BoringSSL):**
+  - Root cause: Android Conscrypt/BoringSSL signs TLS 1.3 `CertificateVerify` using `NONEwithECDSA` (`KeyProperties.DIGEST_NONE`), which was omitted from the `v1` Keystore `KeyGenParameterSpec`; additionally `KeyManagerFactory.init(androidKeyStore, null)` can mis-select aliases when multiple keys exist in `AndroidKeyStore`.
+  - Updated `TlsCertificateProvider` (`core-server`) to expose `keyManagers: Array<KeyManager>`, introduced pure-JVM `SingleAliasX509ExtendedKeyManager` (matching `"EC"`, `"EC_EC"`, `"ECDSA"`), and added a live TLS 1.3 unit test in `Tls13AndSpkiTest.kt`.
+  - Updated `AndroidKeystoreTlsProvider` (`app`) to add `KeyProperties.DIGEST_NONE`, bump `KEY_ALIAS` to `synkro_server_tls_p256_v2` (cleaning up legacy `v1`), and wire `SingleAliasX509ExtendedKeyManager` directly.
+  - Added explicit failure logging in `SynkroHttpServer.bridgeConnection` (`logger.warn`) and `SynkroCoreService.onStartCommand` (`Log.e`).
 
 ### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.

@@ -22,6 +22,9 @@ required-features = ["native-video"]
 # to verify contracts, TLS/SPKI, auth, WS, transfer, and SBSP/1 framing independently.
 default = ["desktop-shell"]
 desktop-shell = ["dep:tauri"]
+# Embeds `../dist` into standalone release binaries (`cargo build --release --features custom-protocol`
+# and `pnpm tauri build --no-bundle`) instead of loading `devUrl`.
+custom-protocol = ["desktop-shell", "tauri?/custom-protocol"]
 # Optional native video decode & GPU viewport pipeline (Task C-06 spike).
 # LICENSING: Must dynamically link LGPL-2.1 FFmpeg builds ONLY (no --enable-gpl / --enable-nonfree).
 native-video = ["dep:ffmpeg-next", "dep:wgpu", "dep:winit"]

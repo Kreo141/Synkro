@@ -129,7 +129,7 @@ jobs:
           workspaces: client/desktop/src-tauri
 
       - name: Build standalone Tauri v2 Desktop binary (embedded frontend)
-        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml
+        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml --features custom-protocol
 
       - name: Upload Linux Desktop binary artifact
         if: runner.os == 'Linux'
