@@ -47,6 +47,9 @@ android {
             excludes += "/META-INF/INDEX.LIST"
             excludes += "/META-INF/io.netty.versions.properties"
             excludes += "/META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+            excludes += "/META-INF/BC*.DSA"
+            excludes += "/META-INF/BC*.SF"
+            excludes += "/META-INF/LICENSE*"
         }
     }
 }

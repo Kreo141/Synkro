@@ -14,6 +14,7 @@ dependencies {
     api(libs.kotlinx.serialization.json)
     api(libs.bundles.ktor.server)
     implementation(libs.bouncycastle.bcprov)
+    implementation(libs.bouncycastle.bcpkix)
     implementation(libs.slf4j.api)
 
     testImplementation(platform(libs.junit5.bom))
@@ -23,7 +24,6 @@ dependencies {
     testImplementation(libs.ktor.server.test.host)
     testImplementation(libs.ktor.client.content.negotiation)
     testImplementation(libs.ktor.client.websockets)
-    testImplementation(libs.bouncycastle.bcpkix)
     testImplementation(libs.mockk)
     testRuntimeOnly(libs.slf4j.simple)
 }

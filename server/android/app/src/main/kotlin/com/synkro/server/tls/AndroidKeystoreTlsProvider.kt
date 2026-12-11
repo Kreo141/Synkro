@@ -1,112 +1,188 @@
 package com.synkro.server.tls
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.util.Log
+import com.synkro.server.core.server.tls.EcSelfSignedCertGenerator
+import com.synkro.server.core.server.tls.EcTlsIdentity
 import com.synkro.server.core.server.tls.SingleAliasX509ExtendedKeyManager
 import com.synkro.server.core.server.tls.SpkiFingerprint
 import com.synkro.server.core.server.tls.TlsCertificateProvider
-import java.math.BigInteger
-import java.security.KeyPairGenerator
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.ByteArrayOutputStream
+import java.io.File
 import java.security.KeyStore
-import java.security.PrivateKey
-import java.security.SecureRandom
 import java.security.cert.X509Certificate
-import java.security.spec.ECGenParameterSpec
-import java.util.Calendar
-import java.util.Date
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.KeyManager
-import javax.security.auth.x500.X500Principal
 
 /**
- * Android Keystore-backed ECDSA P-256 TLS 1.3 certificate manager (Task S-02 + IG-1 fix).
+ * Hardware-backed AndroidKeyStore AES-256-GCM wrapped ECDSA P-256 TLS 1.3 certificate provider
+ * (Task S-02 + IG-1 real-device hardening).
  *
- * Includes `KeyProperties.DIGEST_NONE` alongside SHA-256/384/512 so Android Conscrypt/BoringSSL
- * can perform raw `NONEwithECDSA` CertificateVerify signing during TLS 1.3 handshakes, and pins
- * `SingleAliasX509ExtendedKeyManager` strictly to `KEY_ALIAS` without calling
- * `KeyManagerFactory.init(androidKeyStore, null)`.
+ * Generates a standard ECDSA P-256 PKCS12 identity and encrypts it at rest inside
+ * `context.noBackupFilesDir` using a persistent hardware-backed AES-256-GCM master wrapping key
+ * in `AndroidKeyStore`. On startup, unwraps the PKCS12 blob into memory and serves it to
+ * Android Conscrypt via `SingleAliasX509ExtendedKeyManager`, eliminating OEM KeyMint/StrongBox
+ * `CryptoUpcalls` TLS 1.3 handshake incompatibilities while keeping zero plaintext private keys
+ * on disk and maintaining a stable SPKI fingerprint across app restarts and device reboots.
  */
 @Singleton
-class AndroidKeystoreTlsProvider @Inject constructor() : TlsCertificateProvider {
-    private val keyStore: KeyStore by lazy { loadOrGenerateKeystore() }
+class AndroidKeystoreTlsProvider @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : TlsCertificateProvider {
+    private val identity: EcTlsIdentity by lazy { loadOrGenerateIdentity() }
 
     override val keyManagers: Array<KeyManager> by lazy {
-        val privateKey = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
-            ?: error("AndroidKeyStore missing PrivateKey for alias '$KEY_ALIAS'")
-        val chain = keyStore.getCertificateChain(KEY_ALIAS)
-            ?.mapNotNull { it as? X509Certificate }
-            ?.takeIf { it.isNotEmpty() }
-            ?.toTypedArray()
-            ?: arrayOf(serverCertificate)
         arrayOf(
             SingleAliasX509ExtendedKeyManager(
-                alias = KEY_ALIAS,
-                privateKey = privateKey,
-                certificateChain = chain,
+                alias = TLS_ALIAS,
+                privateKey = identity.privateKey,
+                certificateChain = arrayOf(identity.certificate),
             ),
         )
     }
 
-    override val serverCertificate: X509Certificate by lazy {
-        val cert = keyStore.getCertificate(KEY_ALIAS) as? X509Certificate
-            ?: error("AndroidKeyStore missing X.509 certificate for alias '$KEY_ALIAS'")
-        cert
-    }
+    override val serverCertificate: X509Certificate
+        get() = identity.certificate
 
     override val spkiSha256: String by lazy {
-        SpkiFingerprint.compute(serverCertificate)
+        SpkiFingerprint.compute(identity.certificate)
     }
 
     @Synchronized
-    private fun loadOrGenerateKeystore(): KeyStore {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        runCatching {
-            if (ks.containsAlias(LEGACY_KEY_ALIAS_V1)) {
-                ks.deleteEntry(LEGACY_KEY_ALIAS_V1)
+    private fun loadOrGenerateIdentity(): EcTlsIdentity {
+        cleanupLegacyKeystoreEntries()
+        val wrappingKey = getOrCreateWrappingKey()
+        val encryptedFile = File(context.noBackupFilesDir, ENCRYPTED_PKCS12_FILENAME)
+
+        if (encryptedFile.isFile) {
+            val loaded = runCatching {
+                val blob = encryptedFile.readBytes()
+                val plaintextPkcs12 = decryptEnvelope(wrappingKey, blob)
+                EcSelfSignedCertGenerator.loadFromPkcs12(
+                    bytes = plaintextPkcs12,
+                    alias = TLS_ALIAS,
+                    password = CharArray(0),
+                )
+            }.onFailure { ex ->
+                Log.w(TAG, "Encrypted TLS identity unreadable or corrupt; regenerating", ex)
+            }.getOrNull()
+
+            if (loaded != null) {
+                return loaded
             }
         }
-        if (!ks.containsAlias(KEY_ALIAS)) {
-            generateSelfSignedEcKeyPair()
-            ks.load(null)
-        }
-        return ks
+
+        val fresh = EcSelfSignedCertGenerator.generate(
+            commonName = "Synkro Android Server",
+            validityDays = CERT_VALIDITY_DAYS,
+            alias = TLS_ALIAS,
+            password = CharArray(0),
+        )
+        val envelope = encryptEnvelope(wrappingKey, fresh.pkcs12Bytes)
+        writeAtomically(encryptedFile, envelope)
+        return fresh
     }
 
-    private fun generateSelfSignedEcKeyPair() {
-        val now = Calendar.getInstance()
-        val notBefore = Date(now.timeInMillis - ONE_DAY_MS)
-        now.add(Calendar.YEAR, CERT_VALIDITY_YEARS)
-        val notAfter = now.time
+    private fun cleanupLegacyKeystoreEntries() {
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            for (legacyAlias in LEGACY_KEY_ALIASES) {
+                if (ks.containsAlias(legacyAlias)) {
+                    ks.deleteEntry(legacyAlias)
+                }
+            }
+        }
+    }
 
-        val serial = BigInteger(128, SecureRandom()).abs()
+    private fun getOrCreateWrappingKey(): SecretKey {
+        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        val existing = ks.getKey(WRAP_KEY_ALIAS, null) as? SecretKey
+        if (existing != null) {
+            return existing
+        }
+
         val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+            WRAP_KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
-            .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(
-                KeyProperties.DIGEST_NONE,
-                KeyProperties.DIGEST_SHA256,
-                KeyProperties.DIGEST_SHA384,
-                KeyProperties.DIGEST_SHA512,
-            )
-            .setCertificateSubject(X500Principal("CN=Synkro Android Server"))
-            .setCertificateSerialNumber(serial)
-            .setCertificateNotBefore(notBefore)
-            .setCertificateNotAfter(notAfter)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
             .build()
 
-        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, ANDROID_KEYSTORE)
-        kpg.initialize(spec)
-        kpg.generateKeyPair()
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun encryptEnvelope(wrappingKey: SecretKey, plaintext: ByteArray): ByteArray {
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, wrappingKey)
+        val iv = cipher.iv
+        require(iv.size in 1..255) { "Unexpected AES-GCM IV length: ${iv.size}" }
+        val ciphertextWithTag = cipher.doFinal(plaintext)
+
+        return ByteArrayOutputStream(2 + iv.size + ciphertextWithTag.size).use { out ->
+            out.write(ENVELOPE_FORMAT_VERSION)
+            out.write(iv.size)
+            out.write(iv)
+            out.write(ciphertextWithTag)
+            out.toByteArray()
+        }
+    }
+
+    private fun decryptEnvelope(wrappingKey: SecretKey, blob: ByteArray): ByteArray {
+        require(blob.size > 2 + GCM_TAG_BYTES) { "Encrypted TLS identity blob too short" }
+        val version = blob[0].toInt() and 0xFF
+        require(version == ENVELOPE_FORMAT_VERSION) { "Unsupported TLS envelope version: $version" }
+        val ivLen = blob[1].toInt() and 0xFF
+        require(ivLen in 12..32 && blob.size > 2 + ivLen + GCM_TAG_BYTES) {
+            "Invalid AES-GCM IV length in TLS envelope: $ivLen"
+        }
+
+        val iv = blob.copyOfRange(2, 2 + ivLen)
+        val ciphertextWithTag = blob.copyOfRange(2 + ivLen, blob.size)
+        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, wrappingKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+        return cipher.doFinal(ciphertextWithTag)
+    }
+
+    private fun writeAtomically(target: File, data: ByteArray) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists()) {
+            parent.mkdirs()
+        }
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeBytes(data)
+        if (!tmp.renameTo(target)) {
+            target.writeBytes(data)
+            runCatching { tmp.delete() }
+        }
     }
 
     companion object {
+        private const val TAG: String = "AndroidKeystoreTls"
         const val ANDROID_KEYSTORE: String = "AndroidKeyStore"
-        const val KEY_ALIAS: String = "synkro_server_tls_p256_v2"
-        private const val LEGACY_KEY_ALIAS_V1: String = "synkro_server_tls_p256_v1"
-        private const val CERT_VALIDITY_YEARS: Int = 10
-        private const val ONE_DAY_MS: Long = 24L * 60L * 60L * 1000L
+        const val WRAP_KEY_ALIAS: String = "synkro_server_tls_wrap_aes256_v1"
+        const val TLS_ALIAS: String = "synkro_tls"
+        const val ENCRYPTED_PKCS12_FILENAME: String = "synkro_server_tls_p256_v3.p12.enc"
+        private val LEGACY_KEY_ALIASES: List<String> = listOf(
+            "synkro_server_tls_p256_v1",
+            "synkro_server_tls_p256_v2",
+        )
+        private const val CERT_VALIDITY_DAYS: Long = 3650L
+        private const val AES_GCM_TRANSFORMATION: String = "AES/GCM/NoPadding"
+        private const val ENVELOPE_FORMAT_VERSION: Int = 1
+        private const val GCM_TAG_BITS: Int = 128
+        private const val GCM_TAG_BYTES: Int = 16
     }
 }

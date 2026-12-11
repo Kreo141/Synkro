@@ -280,10 +280,15 @@ export function PairingWizard({
               value={clientOs}
               onChange={(e) => setClientOs(e.target.value as ClientOs)}
               disabled={busy}
-              className="w-full rounded-lg border border-synkro-border bg-synkro-bg px-3 py-2 text-xs text-slate-100 focus:border-sky-500 focus:outline-none"
+              style={{ colorScheme: "dark" }}
+              className="w-full rounded-lg border border-synkro-border bg-slate-900 px-3 py-2 text-xs text-slate-100 [color-scheme:dark] focus:border-sky-500 focus:outline-none"
             >
-              <option value="linux">Linux</option>
-              <option value="windows">Windows</option>
+              <option value="linux" className="bg-slate-900 text-slate-100">
+                Linux
+              </option>
+              <option value="windows" className="bg-slate-900 text-slate-100">
+                Windows
+              </option>
             </select>
           </div>
         </div>

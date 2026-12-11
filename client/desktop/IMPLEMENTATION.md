@@ -102,6 +102,7 @@
 - **Real-Device `IG-1` Fixes (Standalone Binary & Transport Diagnostics):**
   - `src-tauri/Cargo.toml`: Added `custom-protocol = ["desktop-shell", "tauri?/custom-protocol"]` so `cargo build --release --features custom-protocol` and `pnpm tauri build --no-bundle` embed `../dist` into the standalone executable instead of loading `devUrl` (`http://localhost:1420`), without altering `--no-default-features` or default `desktop-shell` builds.
   - `src-tauri/src/net/http.rs`: Added `pub fn format_error_chain(err: &dyn std::error::Error) -> String` (walking `.source()` with consecutive-duplicate deduplication) and replaced all 13 `SynkroClientError::Transport(e.to_string())` call sites so nested TLS alerts, SPKI mismatch details, and TCP errors surface clearly to the Desktop UI (`PairingWizard` / logs), plus unit test coverage for multi-level error chains.
+  - `src/index.css` & `src/features/devices/PairingWizard.tsx`: Added `color-scheme: dark` on `html` in `@layer base` and explicit dark styling (`[color-scheme:dark] bg-slate-900 text-slate-100`, `style={{ colorScheme: "dark" }}`, and `bg-slate-900 text-slate-100` on `<option>` elements) for the **Desktop OS** `<select>` so native dropdown popups render with readable dark contrast on Linux WebKitGTK and Windows WebView2.
 
 ---
 

@@ -80,6 +80,12 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
   - Updated `TlsCertificateProvider` (`core-server`) to expose `keyManagers: Array<KeyManager>`, introduced pure-JVM `SingleAliasX509ExtendedKeyManager` (matching `"EC"`, `"EC_EC"`, `"ECDSA"`), and added a live TLS 1.3 unit test in `Tls13AndSpkiTest.kt`.
   - Updated `AndroidKeystoreTlsProvider` (`app`) to add `KeyProperties.DIGEST_NONE`, bump `KEY_ALIAS` to `synkro_server_tls_p256_v2` (cleaning up legacy `v1`), and wire `SingleAliasX509ExtendedKeyManager` directly.
   - Added explicit failure logging in `SynkroHttpServer.bridgeConnection` (`logger.warn`) and `SynkroCoreService.onStartCommand` (`Log.e`).
+- **Real-Device `IG-1` Follow-Up Fix (Conscrypt `"GENERIC"` KeyType + AndroidKeyStore AES-256-GCM Wrapped PKCS12):**
+  - Root cause confirmed on physical Android device: Android Conscrypt TLS 1.3 queries `X509ExtendedKeyManager.chooseServerAlias("GENERIC", ...)`, which previously returned `null`.
+  - Updated `SingleAliasX509ExtendedKeyManager` (`core-server`) to accept `"GENERIC"` and `"UNKNOWN"` alongside `"EC"` / `"EC_EC"` / `"ECDSA"`.
+  - Promoted `bouncycastle-bcpkix` to `implementation` in `:core-server`, added platform-JCA `EcSelfSignedCertGenerator` (`EcTlsIdentity` + PKCS12 export/load without `.setProvider("BC")`), and reused it in `JvmEphemeralTlsProvider`.
+  - Hardened `AndroidKeystoreTlsProvider` (`app`) to wrap a standard ECDSA P-256 PKCS12 blob at rest inside `context.noBackupFilesDir` (`synkro_server_tls_p256_v3.p12.enc`) using a hardware-backed `AndroidKeyStore` AES-256-GCM wrapping key (`synkro_server_tls_wrap_aes256_v1`), cleaning up legacy `v1`/`v2` entries and eliminating OEM KeyMint/StrongBox `CryptoUpcalls` failures.
+  - Added unit tests in `Tls13AndSpkiTest.kt` for `"GENERIC"` / `"UNKNOWN"` alias selection and `EcSelfSignedCertGenerator` PKCS12 round-trip live TLS 1.3 handshake.
 
 ### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.

@@ -26,9 +26,9 @@ interface TlsCertificateProvider {
 
 /**
  * Single-alias X509ExtendedKeyManager pinned strictly to one ECDSA server keypair and certificate
- * chain. Avoids `KeyManagerFactory.init(androidKeyStore, null)` ambiguities when AndroidKeyStore
- * holds multiple aliases (e.g., separate TLS and JWT signing keys) and handles Conscrypt/JSSE
- * EC key-type identifiers ("EC", "EC_EC", "ECDSA").
+ * chain. Avoids `KeyManagerFactory.init(androidKeyStore, null)` ambiguities and handles both
+ * Conscrypt TLS 1.3 ("GENERIC"), SunJSSE ("EC", "EC_EC", "ECDSA", "UNKNOWN"), and standard EC
+ * key-type identifiers.
  */
 class SingleAliasX509ExtendedKeyManager(
     private val alias: String,
@@ -62,19 +62,19 @@ class SingleAliasX509ExtendedKeyManager(
     override fun getServerAliases(
         keyType: String?,
         issuers: Array<out Principal>?,
-    ): Array<String>? = if (matchesEcKeyType(keyType)) arrayOf(alias) else null
+    ): Array<String>? = if (matchesServerKeyType(keyType)) arrayOf(alias) else null
 
     override fun chooseServerAlias(
         keyType: String?,
         issuers: Array<out Principal>?,
         socket: Socket?,
-    ): String? = if (matchesEcKeyType(keyType)) alias else null
+    ): String? = if (matchesServerKeyType(keyType)) alias else null
 
     override fun chooseEngineServerAlias(
         keyType: String?,
         issuers: Array<out Principal>?,
         engine: SSLEngine?,
-    ): String? = if (matchesEcKeyType(keyType)) alias else null
+    ): String? = if (matchesServerKeyType(keyType)) alias else null
 
     override fun getCertificateChain(alias: String?): Array<X509Certificate>? =
         if (alias == this.alias) chain.clone() else null
@@ -82,8 +82,10 @@ class SingleAliasX509ExtendedKeyManager(
     override fun getPrivateKey(alias: String?): PrivateKey? =
         if (alias == this.alias) privateKey else null
 
-    private fun matchesEcKeyType(keyType: String?): Boolean =
-        keyType != null && keyType.startsWith("EC", ignoreCase = true)
+    private fun matchesServerKeyType(keyType: String?): Boolean {
+        val normalized = keyType?.trim()?.uppercase() ?: return false
+        return normalized.startsWith("EC") || normalized == "GENERIC" || normalized == "UNKNOWN"
+    }
 }
 
 /**
