@@ -309,15 +309,17 @@ class CompanionViewModel @Inject constructor(
             snapshot.features.connectivity,
             snapshot.features.battery,
         )
-        val availableCount = entries.count { it.status == FeatureStatus.AVAILABLE }
-        val actionNeededCount = entries.size - availableCount
+        val fullAvailableCount = entries.count { it.status == FeatureStatus.AVAILABLE && !it.degraded }
+        val degradedCount = entries.count { it.status == FeatureStatus.AVAILABLE && it.degraded }
+        val actionNeededCount = entries.count { it.status != FeatureStatus.AVAILABLE }
         val timeUtc = UTC_TIME_FORMATTER.format(clock.instant())
-        val suffix = if (actionNeededCount > 0) {
-            " ($actionNeededCount need setup)"
-        } else {
-            " (all ready)"
+        val summaryParts = buildList {
+            add("$fullAvailableCount/${entries.size} available")
+            if (degradedCount > 0) add("$degradedCount degraded")
+            if (actionNeededCount > 0) add("$actionNeededCount need setup")
+            if (degradedCount == 0 && actionNeededCount == 0) add("all ready")
         }
-        return "Permissions re-checked at $timeUtc UTC · $availableCount/${entries.size} available$suffix"
+        return "Permissions re-checked at $timeUtc UTC · ${summaryParts.joinToString(" · ")}"
     }
 
     fun refreshAll() {

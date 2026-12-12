@@ -1,6 +1,7 @@
 package com.synkro.server.core.privileges
 
 import android.content.pm.PackageManager
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,10 +48,12 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
     override val state: StateFlow<ShizukuState> = _state.asStateFlow()
 
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener {
+        logInfo("Shizuku binder received; refreshing state.")
         refresh()
     }
 
     private val binderDeadListener = Shizuku.OnBinderDeadListener {
+        logWarn("Shizuku binder dead; reverting to fallback mode.")
         _state.value = ShizukuState(
             binderActive = false,
             authorized = false,
@@ -60,8 +63,9 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
     }
 
     private val permissionResultListener =
-        Shizuku.OnRequestPermissionResultListener { _, grantResult ->
+        Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
             val granted = grantResult == PackageManager.PERMISSION_GRANTED
+            logInfo("Shizuku permission result: requestCode=$requestCode granted=$granted")
             val current = refresh()
             if (current.binderActive && current.authorized != granted) {
                 _state.value = current.copy(authorized = granted)
@@ -74,8 +78,11 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
             return
         }
         runCatching { Shizuku.addBinderReceivedListenerSticky(binderReceivedListener) }
+            .onFailure { ex -> logWarn("Failed to register Shizuku binderReceived listener", ex) }
         runCatching { Shizuku.addBinderDeadListener(binderDeadListener) }
+            .onFailure { ex -> logWarn("Failed to register Shizuku binderDead listener", ex) }
         runCatching { Shizuku.addRequestPermissionResultListener(permissionResultListener) }
+            .onFailure { ex -> logWarn("Failed to register Shizuku permission listener", ex) }
         refresh()
     }
 
@@ -89,10 +96,14 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
     }
 
     override fun refresh(): ShizukuState {
+        val previous = _state.value
         val active = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         if (!active) {
             val dead = ShizukuState(binderActive = false, authorized = false, version = null, uid = null)
             _state.value = dead
+            if (previous != dead) {
+                logInfo("Shizuku state transition: binderActive=false authorized=false")
+            }
             return dead
         }
 
@@ -114,14 +125,25 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
             uid = uid,
         )
         _state.value = updated
+        if (previous != updated) {
+            logInfo(
+                "Shizuku state transition: binderActive=true authorized=$authorized version=$version uid=$uid",
+            )
+        }
         return updated
     }
 
     override fun requestPermission(requestCode: Int): Boolean {
         val active = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        if (!active) return false
+        if (!active) {
+            logWarn("Cannot request Shizuku permission: binder is not active.")
+            return false
+        }
         val isPreV11 = runCatching { Shizuku.isPreV11() }.getOrDefault(true)
-        if (isPreV11) return false
+        if (isPreV11) {
+            logWarn("Cannot request Shizuku permission: server is pre-v11.")
+            return false
+        }
 
         val alreadyGranted = runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -133,7 +155,28 @@ class AndroidShizukuStateManager @Inject constructor() : ShizukuStateManager {
 
         return runCatching {
             Shizuku.requestPermission(requestCode)
+            logInfo("Requested Shizuku permission (requestCode=$requestCode).")
             true
+        }.onFailure { ex ->
+            logWarn("Failed to request Shizuku permission (requestCode=$requestCode)", ex)
         }.getOrDefault(false)
+    }
+
+    private fun logInfo(message: String) {
+        runCatching { Log.i(TAG, message) }
+    }
+
+    private fun logWarn(message: String, throwable: Throwable? = null) {
+        runCatching {
+            if (throwable != null) {
+                Log.w(TAG, message, throwable)
+            } else {
+                Log.w(TAG, message)
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG: String = "SynkroShizuku"
     }
 }

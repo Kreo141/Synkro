@@ -124,6 +124,13 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
 - Updated `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/CapabilityRegistry.kt` (updated `"Android 13-15"` remediation strings to `"Android 13+"` and `"Android 15+"` for OTP note)
 - Updated `core-privileges/src/test/kotlin/com/synkro/server/core/privileges/CapabilityRegistryTest.kt` and `app/src/test/kotlin/com/synkro/server/ui/CompanionViewModelTest.kt`
 
+- **Real-Device M2 Checkpoint 1 Shizuku Binder Fix (`INFINIX Infinix X6853`, Android 16 / API 36):**
+  - Root cause confirmed via `adb shell dumpsys package com.synkro.server`: `dev.rikka.shizuku:provider:13.1.5` does not auto-merge `rikka.shizuku.ShizukuProvider`, leaving `ShizukuProvider` absent from the merged APK manifest and `<queries>` empty, so `shizuku_server` could not deliver the binder (`Shizuku.pingBinder() == false`).
+  - Added `<queries><package android:name="moe.shizuku.privileged.api" /></queries>` and explicit `<provider android:name="rikka.shizuku.ShizukuProvider" android:authorities="${applicationId}.shizuku" android:enabled="true" android:exported="true" android:multiprocess="false" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />` to `app/src/main/AndroidManifest.xml`.
+  - Exposed `api(libs.shizuku.provider)` in `core-privileges/build.gradle.kts` and updated the comment in `core-privileges/src/main/AndroidManifest.xml`.
+  - Added guarded `android.util.Log` diagnostics (`SynkroShizuku` tag, wrapped in `runCatching` for JVM unit-test safety) in `AndroidShizukuStateManager` on binder received/dead, state transitions, permission results, and errors.
+  - Aligned `CompanionViewModel.buildRefreshConfirmationBanner` wording with Desktop to distinguish full available, degraded, and action-needed counts (`X/9 available · Y degraded · Z need setup`) and expanded `CompanionViewModelTest`.
+
 ### 3. Local Static Audits Performed for Milestone 2 Checkpoint 1
 - **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **80 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers, **0 forbidden `.setProvider(...)` calls**, **0 remaining `"13-15"` copy strings** in non-test Kotlin files.
 - **Package-Path & Internal Import Check:** All **80 `.kt` files** match directory structure with **0 unresolved `com.synkro.server.*` internal imports**.

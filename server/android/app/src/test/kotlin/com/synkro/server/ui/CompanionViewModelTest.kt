@@ -258,12 +258,13 @@ class CompanionViewModelTest {
             )
             assertTrue(publishedEvents.any { it.envelope.type == WsEventTypes.CAPABILITY_CHANGED })
 
-            // 4b. Explicit Re-Check Permissions updates statusBanner even when capability state is unchanged
+            // 4b. Explicit Re-Check Permissions updates statusBanner distinguishing available / degraded / need setup
             viewModel.refreshCapabilities(showConfirmation = true)
             val recheckBanner = viewModel.uiState.value.statusBanner
-            assertNotNull(recheckBanner)
-            assertTrue(recheckBanner!!.contains("Permissions re-checked at 10:20:00 UTC"))
-            assertTrue(recheckBanner.contains("/9 available"))
+            assertEquals(
+                "Permissions re-checked at 10:20:00 UTC · 5/9 available · 4 need setup",
+                recheckBanner,
+            )
 
             // 4c. POST_NOTIFICATIONS permission callback updates statusBanner
             viewModel.onNotificationPermissionResult(granted = true)
@@ -279,6 +280,93 @@ class CompanionViewModelTest {
         } finally {
             viewModel.viewModelScope.cancel()
             collectJob.cancel()
+        }
+    }
+
+    @Test
+    fun refreshCapabilitiesBanner_reportsDegradedCountAlongsideAvailableAndNeedSetup() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val clock = Clock.fixed(Instant.parse("2026-12-10T10:20:00Z"), ZoneOffset.UTC)
+        val spki = "sha256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+        val tlsProvider = mockk<TlsCertificateProvider> { every { spkiSha256 } returns spki }
+        val httpServer = mockk<SynkroHttpServer>(relaxed = true) {
+            every { isRunning } returns true
+            every { boundPort } returns 8443
+        }
+        val prefs = mockk<SynkroPreferences>(relaxed = true) { every { autoStartOnBoot } returns false }
+        val config = SynkroServerConfig(
+            deviceId = "dev_test_02",
+            deviceName = "Pixel 9 Pro",
+            serverVersion = "0.1.0",
+            clock = clock,
+        )
+        val pairedClients = FakePairedClients()
+        val refreshTokens = FakeRefreshTokens()
+        val auditLogs = FakeAuditLogs()
+        val eventBus = InMemorySynkroEventBus(clock = clock)
+        val wsRegistry = WsSessionRegistry(clock = clock)
+        val coordinator = PairingApprovalCoordinator()
+        val tokenService = TokenService(
+            deviceId = config.deviceId,
+            signingKeyProvider = JvmEphemeralJwtKeyProvider(),
+            pairedClientRepository = pairedClients,
+            refreshTokenRepository = refreshTokens,
+            auditLogRepository = auditLogs,
+            revocationListener = wsRegistry,
+            clock = clock,
+        )
+        val pairingService = PairingService(
+            deviceId = config.deviceId,
+            deviceName = config.deviceName,
+            spkiSha256Provider = { spki },
+            pairedClientRepository = pairedClients,
+            tokenService = tokenService,
+            auditLogRepository = auditLogs,
+            approvalHandler = coordinator,
+            clock = clock,
+        )
+        val shizuku = FakeShizukuManager()
+        val switches = InMemoryOwnerMasterSwitchesStore()
+        // SMS read/send granted (degraded because not default SMS app), notifications granted on API 35 (degraded OTP note)
+        val probe = PermissionProbe {
+            PermissionSnapshot(
+                apiLevel = 35,
+                notificationListenerEnabled = true,
+                smsReadGranted = true,
+                smsSendGranted = true,
+                allFilesAccessGranted = true,
+            )
+        }
+        val capabilityRegistry = DefaultCapabilityRegistry(shizuku, probe, switches, eventBus, clock)
+        val viewModel = CompanionViewModel(
+            serverConfig = config,
+            tlsProvider = tlsProvider,
+            pairingService = pairingService,
+            pairingApprovalCoordinator = coordinator,
+            tokenService = tokenService,
+            pairedClientRepository = pairedClients,
+            auditLogRepository = auditLogs,
+            wsSessionRegistry = wsRegistry,
+            httpServer = httpServer,
+            shizukuStateManager = shizuku,
+            capabilityRegistry = capabilityRegistry,
+            ownerSwitchesStore = switches,
+            preferences = prefs,
+            hostAddressProvider = HostAddressProvider { "100.64.0.10" },
+            serverControlActions = FakeServerControl(),
+            clock = clock,
+        )
+
+        try {
+            viewModel.refreshCapabilities(showConfirmation = true)
+            assertEquals(
+                "Permissions re-checked at 10:20:00 UTC · 6/9 available · 2 degraded · 1 need setup",
+                viewModel.uiState.value.statusBanner,
+            )
+        } finally {
+            viewModel.viewModelScope.cancel()
         }
     }
 }
