@@ -18,6 +18,9 @@ import com.synkro.server.core.privileges.CapabilityRegistry
 import com.synkro.server.core.privileges.ShizukuStateManager
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
+import com.synkro.server.core.server.stream.SbspProtocol
+import com.synkro.server.core.server.stream.SbspStreamServer
+import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.ws.WsSessionRegistry
 import com.synkro.server.data.prefs.SynkroPreferences
 import com.synkro.server.worker.ServerWatchdogWorker
@@ -39,6 +42,12 @@ import javax.inject.Inject
 class SynkroCoreService : Service() {
     @Inject
     lateinit var httpServer: SynkroHttpServer
+
+    @Inject
+    lateinit var sbspStreamServer: SbspStreamServer
+
+    @Inject
+    lateinit var streamSessionManager: StreamSessionManager
 
     @Inject
     lateinit var serverConfig: SynkroServerConfig
@@ -95,6 +104,13 @@ class SynkroCoreService : Service() {
                     Log.e(TAG, "Failed to start Synkro TLS 1.3 server", ex)
                 }
             }
+            if (!sbspStreamServer.isRunning) {
+                runCatching {
+                    sbspStreamServer.start()
+                }.onFailure { ex ->
+                    Log.e(TAG, "Failed to start Synkro SBSP/1 TLS 1.3 stream server", ex)
+                }
+            }
         }
 
         return START_STICKY
@@ -103,6 +119,13 @@ class SynkroCoreService : Service() {
     private fun handleKillSwitch() {
         preferences.serverDesiredRunning = false
         serviceScope.launch(Dispatchers.IO) {
+            runCatching {
+                streamSessionManager.stopAllActiveSessions(
+                    sbspErrorCode = SbspProtocol.ERR_OWNER_STOPPED,
+                    reason = "owner_kill_switch",
+                )
+            }
+            runCatching { sbspStreamServer.stop() }
             runCatching {
                 wsSessionRegistry.shutdownAll(
                     reason = WsShutdownReason.OWNER_KILL_SWITCH,
@@ -117,6 +140,7 @@ class SynkroCoreService : Service() {
 
     override fun onDestroy() {
         runCatching { shizukuStateManager.stopMonitoring() }
+        runCatching { sbspStreamServer.stop() }
         runCatching { httpServer.stop() }
         serviceScope.cancel()
         super.onDestroy()

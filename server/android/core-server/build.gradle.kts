@@ -34,6 +34,10 @@ tasks.test {
         "synkro.fixtures.dir",
         rootProject.projectDir.resolve("../../shared/fixtures/json").canonicalPath,
     )
+    systemProperty(
+        "synkro.sbsp.fixtures.dir",
+        rootProject.projectDir.resolve("../../shared/fixtures/sbsp").canonicalPath,
+    )
 }
 
 tasks.register("testDebugUnitTest") {

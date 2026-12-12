@@ -193,12 +193,16 @@ class CapabilityRegistryTest {
         assertEquals(true, snap.features.notifications.details["restricted_setting_hint"]?.jsonPrimitive?.boolean)
         assertNotNull(snap.features.notifications.remediation)
         assertTrue(snap.features.notifications.remediation!!.contains("Allow restricted settings"))
+        assertTrue(snap.features.notifications.remediation!!.contains("Android 13+"))
+        assertFalse(snap.features.notifications.remediation!!.contains("13-15"))
 
         assertEquals(FeatureStatus.PERMISSION_REQUIRED, snap.features.sms.status)
         assertTrue(snap.features.sms.remediation!!.contains("Allow restricted settings"))
+        assertTrue(snap.features.sms.remediation!!.contains("Android 13+"))
 
         assertEquals(FeatureStatus.PERMISSION_REQUIRED, snap.features.screenInput.status)
         assertTrue(snap.features.screenInput.remediation!!.contains("Allow restricted settings"))
+        assertTrue(snap.features.screenInput.remediation!!.contains("Android 13+"))
     }
 
     @Test

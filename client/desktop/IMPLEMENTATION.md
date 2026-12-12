@@ -15,7 +15,8 @@
 | **C-04** | Rust WSS client with exponential backoff, heartbeat & `resume_from_seq` | **CI Verified (Green)** | Passed `rust-headless-tests` & `tauri-desktop-check` on Linux + Windows. |
 | **C-05** | Desktop Pairing Wizard, Device Switcher & Capability Banner UI | **CI Verified (Green)** | Passed `frontend-check`, `rust-headless-tests`, and `tauri-desktop-check` (`1817a08`) on `ubuntu-latest` & `windows-latest`. |
 | **C-06** | Spike — Rust `ffmpeg-next` (VA-API / D3D11VA / SW) + `wgpu` NV12 window prototype | **CI Verified (Headless Green; GPU Smoke Harness Ready)** | Passed `rust-headless-tests` (`decoder::` & `viewport::`) and `tauri-desktop-check` (`1817a08`) on Linux & Windows; `native-video` `mirror_spike` ready for manual GPU run. |
-| **IG-1 / I-01** | Live Kotlin `:core-server` ↔ Rust Desktop E2E Integration Test Suite | **Authored (Ready for `.github/workflows/integration-m1.yml`)** | Static Rust audit passed across all 20 `.rs` files; `#[ignore]` integration test in `src-tauri/tests/m1_e2e_integration.rs` ready for live CI gate. |
+| **IG-1 / I-01** | Live Kotlin `:core-server` ↔ Rust Desktop E2E Integration Test Suite | **CI Verified & Real-Device Signed Off (`1b8cd87`)** | Passed automated live Kotlin↔Rust E2E gate (`integration-m1.yml`) and real-device pairing/status/WS verification. |
+| **C-07** | Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG` & bounded(2) drop-stale video channel | **Authored (Pending M2 Checkpoint 1 CI Run)** | Static Rust lexer/crate/feature-gate audit + golden binary fixture cross-checks passed locally; full `cargo test --no-default-features` & `cargo check` ready for Linux + Windows CI. |
 
 ---
 
@@ -57,6 +58,12 @@
   - `src/viewport/mod.rs` (always compiled & headless CI testable): `ViewportTransform`, `LetterboxRect` (pure-Rust 16-byte uniform serialization), HiDPI pointer-to-Android coordinate mapping, and embedded `NV12_BT709_WGSL` tests.
   - `src/viewport/renderer.rs` & `src/viewport/window.rs` (`#[cfg(feature = "native-video")]`): `Nv12WgpuRenderer` (`wgpu` 24, `PresentMode::Mailbox` fallback `Fifo`) + `winit 0.30` `ApplicationHandler` mirror window loop.
   - `examples/mirror_spike.rs` (`required-features = ["native-video"]`): Standalone native window smoke harness decoding an Annex-B H.264 file or generating synthetic 1080p60 NV12 frames and logging decode+render latency (<15 ms target) and active `DecoderBackend`.
+- **`SBSP/1` Binary Stream Client & REST Stream Session API (`src/stream/` & `src/net/http.rs`, Task C-07 — Milestone 2 Checkpoint 1):**
+  - `src/net/http.rs`: Added typed SPKI-pinned REST stream session methods: `create_stream_session` (handling `201 Created` & `202 Accepted`), `get_stream_session`, `patch_stream_session`, `delete_stream_session` (`204`), and `request_stream_keyframe` (`202`), with path-segment validation.
+  - `src/net/tls.rs`: Added `build_tls13_pinned_stream_config` (TLS 1.3-only SPKI-pinned `ClientConfig` with empty ALPN for raw `:8444` binary stream).
+  - `src/stream/protocol.rs`: Big-endian `SBSP/1` wire codec (48-byte `ClientHello`, 24-byte `ServerHello`, 12-byte `FrameHeader`), pre-allocation payload cap enforcement (`16 MiB` video / `64 KiB` control), strict 43-char unpadded base64url `stream_token` decoder (`[u8; 32]`), all 7 downlink (`0x01`–`0x06`, `0x7F`) + 8 uplink (`0x81`–`0x88`) frame types, and byte-for-byte parity unit tests against all 6 golden fixtures in `shared/fixtures/sbsp/*.bin`.
+  - `src/stream/queue.rs`: Bounded(2) drop-stale `VideoPacketQueue` that evicts the oldest stale `VIDEO_FRAME` on backpressure (marking `VIDEO_FLAG_DISCONTINUITY` and counting drops) while **never** dropping `VIDEO_CONFIG`.
+  - `src/stream/client.rs`: Full-duplex TLS 1.3 SPKI-pinned `SbspClient` (`tokio-rustls`) enforcing `TCP_NODELAY = true`, `ClientHello`→`ServerHello` status mapping, `KEEPALIVE_PING` (2s default) / `KEEPALIVE_PONG` RTT + bitrate/drop telemetry, 5s stall detector, async `SbspUplinkSender` API ready for C-08/C-09, and 4 live loopback TLS 1.3 mock-server tests (using `rcgen` dev-dependency). 100% headless-CI compatible (zero `native-video`/`tauri` dependencies).
 
 ---
 

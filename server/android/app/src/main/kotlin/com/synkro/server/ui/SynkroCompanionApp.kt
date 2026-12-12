@@ -58,7 +58,10 @@ import com.synkro.server.ui.pairing.QrCodeBitmapGenerator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SynkroCompanionApp(viewModel: CompanionViewModel) {
+fun SynkroCompanionApp(
+    viewModel: CompanionViewModel,
+    onRequestPostNotifications: () -> Unit = {},
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Dashboard", "Pairing", "Clients", "Setup")
@@ -120,7 +123,7 @@ fun SynkroCompanionApp(viewModel: CompanionViewModel) {
                     onKillSwitch = viewModel::stopServerKillSwitch,
                     onToggleAutoStart = viewModel::setAutoStartOnBoot,
                     onRequestShizuku = viewModel::requestShizukuPermission,
-                    onRefreshCapabilities = viewModel::refreshCapabilities,
+                    onRefreshCapabilities = { viewModel.refreshCapabilities(showConfirmation = true) },
                     onUpdateSwitches = viewModel::updateOwnerSwitches,
                 )
 
@@ -137,7 +140,8 @@ fun SynkroCompanionApp(viewModel: CompanionViewModel) {
                 )
 
                 3 -> RestrictedSettingsWizardTab(
-                    onRefreshPermissions = viewModel::refreshCapabilities,
+                    onRequestPostNotifications = onRequestPostNotifications,
+                    onRefreshPermissions = { viewModel.refreshCapabilities(showConfirmation = true) },
                 )
             }
         }
@@ -568,6 +572,7 @@ private fun ClientsAndAuditTab(
 
 @Composable
 private fun RestrictedSettingsWizardTab(
+    onRequestPostNotifications: () -> Unit,
     onRefreshPermissions: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -585,11 +590,11 @@ private fun RestrictedSettingsWizardTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "Android 13-15 Restricted Settings Guide",
+                        text = "Android 13+ Restricted Settings Guide",
                         style = MaterialTheme.typography.titleMedium,
                     )
                     Text(
-                        text = "Because Synkro is distributed as a sideloaded FOSS APK, Android 13-15 blocks Notification Access, Accessibility, and SMS permissions until you unlock Restricted Settings:",
+                        text = "Because Synkro is distributed as a sideloaded FOSS APK, Android 13+ blocks Notification Access, Accessibility, and SMS permissions until you unlock Restricted Settings:",
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text("1. Tap 'Open App Info' below.", style = MaterialTheme.typography.bodyMedium)
@@ -613,6 +618,15 @@ private fun RestrictedSettingsWizardTab(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Permission Deep-Links", style = MaterialTheme.typography.titleMedium)
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        OutlinedButton(
+                            onClick = onRequestPostNotifications,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Grant Notification Permission (Android 13+)")
+                        }
+                    }
 
                     OutlinedButton(
                         onClick = { launchSetting(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
@@ -648,6 +662,48 @@ private fun RestrictedSettingsWizardTab(
                     ) {
                         Text("Re-Check Permissions & Broadcast Capabilities")
                     }
+                }
+            }
+        }
+
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "OEM Background Freezer Guidance",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Text(
+                        text = "Aggressive OEM task killers can freeze background servers even with battery optimization disabled. To keep Synkro reachable reliably:",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "• Lock Synkro in Recent Apps (Recents -> App menu -> Lock).",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "• Enable Auto-start Management / Allow background running in your OEM manager:",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        text = "  - Infinix / Transsion (XOS/HiOS): Phone Master -> App Management -> Auto-start Management & Battery Lab -> Unrestricted.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "  - Xiaomi / Redmi / POCO (HyperOS/MIUI): App Info -> Autostart -> Enable, Battery saver -> No restrictions.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "  - Samsung (One UI): Battery -> Background usage limits -> Never sleeping apps -> Add Synkro.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        text = "  - OPPO / Vivo / OnePlus / Realme: App Info -> Battery usage -> Allow background activity & auto-launch.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

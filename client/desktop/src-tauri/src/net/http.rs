@@ -18,11 +18,11 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::contracts::{
-    AuthChallengeRequest, CapabilitiesSnapshot, ChallengeResponse, DeviceStatus, ErrorBody,
-    ErrorEnvelope, HealthResponse, PairRequest, PairResponse, TokenRefreshRequest,
-    TokenRefreshResponse, VerifyChallengeRequest, SYNKRO_CLIENT_VERSION_HEADER,
-    SYNKRO_CONTRACT_VERSION, SYNKRO_CONTRACT_VERSION_HEADER, SYNKRO_PROTOCOL_VERSION_HEADER,
-    SYNKRO_REQUEST_ID_HEADER,
+    AuthChallengeRequest, CapabilitiesSnapshot, ChallengeResponse, CreateStreamSessionRequest,
+    DeviceStatus, ErrorBody, ErrorEnvelope, HealthResponse, PairRequest, PairResponse,
+    PatchStreamSessionRequest, StreamSessionResponse, TokenRefreshRequest, TokenRefreshResponse,
+    VerifyChallengeRequest, SYNKRO_CLIENT_VERSION_HEADER, SYNKRO_CONTRACT_VERSION,
+    SYNKRO_CONTRACT_VERSION_HEADER, SYNKRO_PROTOCOL_VERSION_HEADER, SYNKRO_REQUEST_ID_HEADER,
 };
 use crate::net::tls::{build_tls13_pinned_http_config, TlsPinError};
 use crate::net::DeviceEndpoint;
@@ -381,6 +381,88 @@ impl SynkroHttpClient {
         .await
     }
 
+    // -----------------------------------------------------------------------
+    // Screen Streaming Sessions (`POST/GET/PATCH/DELETE /api/v1/stream/sessions`)
+    // -----------------------------------------------------------------------
+
+    /// `POST /api/v1/stream/sessions`
+    ///
+    /// Handles both `201 Created` (Shizuku ready immediately with `stream_token`)
+    /// and `202 Accepted` (`awaiting_device_consent` MediaProjection fallback with `stream_token: null`).
+    pub async fn create_stream_session(
+        &self,
+        access_token: &str,
+        req: &CreateStreamSessionRequest,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
+        self.authenticated_json(Method::POST, "/stream/sessions", access_token, Some(req))
+            .await
+    }
+
+    /// `GET /api/v1/stream/sessions/{sessionId}`
+    pub async fn get_stream_session(
+        &self,
+        access_token: &str,
+        session_id: &str,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
+        validate_path_segment("session_id", session_id)?;
+        self.authenticated_json::<(), StreamSessionResponse>(
+            Method::GET,
+            &format!("/stream/sessions/{session_id}"),
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `PATCH /api/v1/stream/sessions/{sessionId}`
+    pub async fn patch_stream_session(
+        &self,
+        access_token: &str,
+        session_id: &str,
+        req: &PatchStreamSessionRequest,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
+        validate_path_segment("session_id", session_id)?;
+        self.authenticated_json(
+            Method::PATCH,
+            &format!("/stream/sessions/{session_id}"),
+            access_token,
+            Some(req),
+        )
+        .await
+    }
+
+    /// `DELETE /api/v1/stream/sessions/{sessionId}` (`204 No Content`)
+    pub async fn delete_stream_session(
+        &self,
+        access_token: &str,
+        session_id: &str,
+    ) -> Result<(), SynkroClientError> {
+        validate_path_segment("session_id", session_id)?;
+        self.authenticated_no_content::<()>(
+            Method::DELETE,
+            &format!("/stream/sessions/{session_id}"),
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `POST /api/v1/stream/sessions/{sessionId}/keyframe` (`202 Accepted`)
+    pub async fn request_stream_keyframe(
+        &self,
+        access_token: &str,
+        session_id: &str,
+    ) -> Result<(), SynkroClientError> {
+        validate_path_segment("session_id", session_id)?;
+        self.authenticated_no_content::<()>(
+            Method::POST,
+            &format!("/stream/sessions/{session_id}/keyframe"),
+            access_token,
+            None,
+        )
+        .await
+    }
+
     /// Generic authenticated JSON request helper for all `/api/v1/*` endpoints.
     pub async fn authenticated_json<Req, Resp>(
         &self,
@@ -431,6 +513,21 @@ impl SynkroHttpClient {
             .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
         self.parse_empty_response(resp).await
     }
+}
+
+fn validate_path_segment(name: &str, value: &str) -> Result<(), SynkroClientError> {
+    if value.is_empty()
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains('?')
+        || value.contains('#')
+        || value.contains("..")
+    {
+        return Err(SynkroClientError::Transport(format!(
+            "invalid path segment '{name}': must be non-empty without path/query delimiters"
+        )));
+    }
+    Ok(())
 }
 
 /// Parses an HTTP error response body into canonical [`SynkroClientError::Api`].

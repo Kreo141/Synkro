@@ -16,7 +16,16 @@
 | **S-04** | Pairing, Ed25519 challenge-response, rotating refresh tokens & Room audit store | **CI Passed (`c600bb2`)** | `PairingService`, `TokenService`, `ChallengeService`, `SynkroBearerAuth`, bodyless self-revoking `POST /api/v1/auth/revoke`, `AuditLogRedactor`, Room DB/DAOs/Repositories, `AndroidKeystoreJwtKeyProvider`, Hilt wiring. |
 | **S-05** | WebSocket `/ws/v1/events` bus, 500-event ring buffer & `SynkroCoreService` (`specialUse`) | **CI Passed (`c600bb2`)** | `InMemorySynkroEventBus`, `WsSessionRegistry`, `/ws/v1/events` route (`4001`/`4002`/`4003`/`4004`/`4005`/`4008`), `SynkroCoreService` (`specialUse`), `SynkroBootReceiver`, `ServerWatchdogWorker`. |
 | **S-06** | `CapabilityRegistry`, Shizuku binder manager & Android companion setup UI | **CI Passed (`50669f7`)** | `:core-privileges` (`ShizukuStateManager`, `OwnerMasterSwitches`, `PermissionProbe`, `DefaultCapabilityRegistry` + live `capability.changed`, `AndroidDeviceStatusProvider`); `:core-server` Bearer-protected `GET /api/v1/device/status` & `GET /api/v1/capabilities`; `:app` Hilt wiring, `SynkroCoreService` capability observation, canonical cross-app `synkro://pair` QR URI + ZXing bitmap, Compose M3 Companion UI, and unit tests. |
-| **IG-1 (I-01 Server E2E Harness)** | Live TLS 1.3 + Ktor CIO server harness & loopback control sidecar for cross-app Kotlin ↔ Rust E2E suite | **Authored Offline (Pending IG-1 CI Verification)** | Added `WsSessionRegistry.disconnectAll(closeCode, reason)` (`:core-server` main), test-only `M1IntegrationServerMain.kt` + `M1IntegrationServerHarnessTest.kt` (`core-server/src/test/kotlin`), and `:core-server:runM1IntegrationServer` Gradle `JavaExec` task. Zero harness code enters production APK. |
+| **IG-1 (I-01 Server E2E Harness)** | Live TLS 1.3 + Ktor CIO server harness & loopback control sidecar for cross-app Kotlin ↔ Rust E2E suite | **Signed Off (`1b8cd87`)** | Added `WsSessionRegistry.disconnectAll(closeCode, reason)` (`:core-server` main), test-only `M1IntegrationServerMain.kt` + `M1IntegrationServerHarnessTest.kt` (`core-server/src/test/kotlin`), `:core-server:runM1IntegrationServer` Gradle `JavaExec` task, and physical-device Conscrypt TLS 1.3 fixes. |
+
+---
+
+## Task Progress (Milestone 2)
+
+| Task | Scope | Status | Notes |
+| :--- | :--- | :--- | :--- |
+| **S-07** | `SBSP/1` TLS 1.3 framed server (`:8444`), wire codec, single-use `stream_token` handshake, congestion frame-dropper, rotation race guard, `KEEPALIVE_PING`/`PONG`, and `/api/v1/stream/sessions` REST lifecycle + `:app` wiring | **Authored Offline (Pending CI Verification)** | Pure-JVM codec/server/REST in `:core-server` with byte-for-byte parity on all 6 `shared/fixtures/sbsp/*.bin` vectors and 5 stream JSON fixtures; wired into `:app` (`ServerModule`, `SynkroCoreService` + Kill Switch) with honest `UnimplementedStreamBackendProvider` (`501 PRIVILEGE_REQUIRED`) until S-08/S-10. |
+| **M1 Polish (4 items)** | `POST_NOTIFICATIONS` runtime prompt (API 33+), `"Android 13-15"` -> `"Android 13+"` copy update, OEM Background Freezer Guidance Card, and explicit `Re-Check Permissions` banner feedback | **Authored Offline (Pending CI Verification)** | Updated `MainActivity`, `SynkroCompanionApp`, `CompanionViewModel`, `CapabilityRegistry`, and unit tests (`CapabilityRegistryTest`, `CompanionViewModelTest`). |
 
 ---
 
@@ -91,16 +100,41 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
   - Updated `Tls13Config.configureStrictTls13` (`TlsCertificateProvider.kt`) to retain `CONSCRYPT_ECDSA_KEYTYPE_CIPHERS` alongside `ALLOWED_CIPHER_SUITES` while keeping `enabledProtocols = arrayOf("TLSv1.3")` strictly TLS 1.3-only (verified in `Tls13AndSpkiTest.kt`).
   - Added `onTlsHandshakeFailure: (Throwable) -> Unit = {}` callback to `SynkroHttpServer` and wired `android.util.Log.w("SynkroHttpServer", ...)` in `ServerModule.kt` so Android Logcat always surfaces TLS handshake errors despite SLF4J NOP binding.
 
-### 2. Local Static Audits Performed for Checkpoint 3 (S-06)
-- **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **68 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers.
-- **Package-Path & Internal Import Check:** All **68 `.kt` files** match directory structure with **0 unresolved `com.synkro.server.*` internal imports**.
-- **XML & Android 15 FGS Check:** **12/12 XML files valid**, **0 forbidden `dataSync` attributes**.
-- **TOML & Gradle Alias Audit:** `libs.versions.toml` (26 versions, 47 libraries, 1 bundle, 8 plugins) verified against all 13 `*.gradle.kts` files — **0 unresolved aliases**.
-- **Hilt DI Graph Audit:** Every constructor/field injection in `CompanionViewModel`, `SynkroCoreService`, `ServerWatchdogWorker`, and `SynkroServerDependencies` verified to have a matching `@Binds` / `@Provides` / `@Inject` binding in `SingletonComponent`.
-- **Boundary Audit:** Zero files modified outside `server/android/`.
+### 2. Milestone 2 Checkpoint 1 (`S-07` + 4 M1 Android Polish Items) — Files Created & Modified
 
-### 3. Local Sandbox Build Blockers (Unchanged)
-- No local `gradle` binary / Android SDK / online Maven cache in this sandbox; full compilation and unit test execution for S-06 (`:core-server:testDebugUnitTest`, `:core-privileges:testDebugUnitTest`, `:app:testDebugUnitTest`, `assembleDebug`) will execute on GitHub Actions `Android Server CI`.
+#### `:core-server` (Task S-07)
+- Updated `core-server/build.gradle.kts` (passed `synkro.sbsp.fixtures.dir` system property to JUnit 5 test task)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/contract/StreamContractDtos.kt` (`StreamCodec`, `StreamBackendPreference`, `StreamBackendMode`, `StreamSessionState`, `CreateStreamSessionRequest`, `PatchStreamSessionRequest`, `StreamStats`, `StreamSessionResponse`, `StreamStateEvent` strictly matching `stream.schema.json`)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/stream/SbspCodec.kt` (big-endian `SBSP/1` wire codec: 48B `ClientHello`, 24B `ServerHello`, 12B frame header, hard 16 MiB video / 64 KiB control / 4096B `INPUT_TEXT` / 65,527B clipboard payload caps checked before allocation, all downlink `0x01..0x06, 0x7F` and uplink `0x81..0x88` message types)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/stream/StreamBackend.kt` (`StreamPolicyProvider`, `StreamFrameSink`, `StreamBackendCallbacks`, `StreamBackendAdapter`, `StreamBackendProvider`, and honest `UnimplementedStreamBackendProvider`)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/stream/StreamSessionManager.kt` (single active session enforcement, `403 FEATURE_DISABLED_BY_OWNER`, `400 VALIDATION_ERROR`, `409 STREAM_SESSION_ACTIVE`, `replace_existing` teardown with `0x7F ERR_SESSION_REPLACED`, `201 Created` / `202 awaiting_device_consent` -> `ready` token minting, atomic single-use 32B / 43-char base64url token claim with 30s TTL, and WS `stream.state_changed` publishing on topic `"stream"`)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/stream/SbspStreamServer.kt` (`SbspOutboundSink` with 50ms congestion frame-dropper, `FLAG_DISCONTINUITY` `0x02`, keyframe request, never dropping `VIDEO_CONFIG`; `SbspStreamServer` reusing `Tls13Config.createServerSocket`, `tcpNoDelay = true`, `sendBufferSize = 262_144`, handshake validation `0x00..0x03`, `KEEPALIVE_PING`/`PONG`, rotation race guard on `INPUT_TOUCH`/`INPUT_SCROLL`, `INPUT_ACK` with `INPUT_DISABLED` enforcement, `onTlsHandshakeFailure` Logcat hook)
+- Added `core-server/src/main/kotlin/com/synkro/server/core/server/http/StreamRoutes.kt` & updated `SynkroServerModule.kt` (wired Bearer-protected `POST/GET/PATCH/DELETE /api/v1/stream/sessions/{sessionId}` and `POST /api/v1/stream/sessions/{sessionId}/keyframe`)
+- Added JUnit 5 test suites:
+  - `core-server/src/test/kotlin/com/synkro/server/core/server/stream/SbspCodecAndFixturesTest.kt` (byte-for-byte parity on all 6 `shared/fixtures/sbsp/` binary fixtures, all remaining downlink/uplink round-trips, payload cap enforcement, and all 5 stream JSON fixtures)
+  - `core-server/src/test/kotlin/com/synkro/server/core/server/stream/SbspStreamServerTest.kt` (live TLS 1.3 `:8444` handshake, TLS 1.2 reject, version mismatch `0x03`, valid token `0x00`, token replay `0x01`, expired token `0x02`, rotation race guard, `KEEPALIVE_PING`/`PONG`, and `SbspOutboundSink` congestion frame-dropper)
+  - `core-server/src/test/kotlin/com/synkro/server/core/server/stream/StreamRoutesAndLifecycleTest.kt` (REST lifecycle `201`, `401`, `403`, `400`, `409`, `replace_existing`, `PATCH`, `keyframe`, `DELETE`, `404`, `202 awaiting_device_consent -> ready -> streaming` token visibility, and `stream.state_changed` WS events)
+
+#### `:app` & `:core-privileges` (S-07 Wiring + 4 M1 Polish Items)
+- Updated `app/src/main/kotlin/com/synkro/server/di/ServerModule.kt` (provided `StreamPolicyProvider` backed by `OwnerMasterSwitchesStore`, `StreamBackendProvider` -> `UnimplementedStreamBackendProvider`, `StreamSessionManager` wired into `SynkroServerDependencies`, and `SbspStreamServer` on `:8444` with Android Logcat TLS failure logging)
+- Updated `app/src/main/kotlin/com/synkro/server/service/SynkroCoreService.kt` (starts/stops `SbspStreamServer` alongside `SynkroHttpServer`; Kill Switch stops active stream sessions with `ERR_OWNER_STOPPED` before shutting down)
+- Updated `app/src/main/kotlin/com/synkro/server/MainActivity.kt` (added `ActivityResultContracts.RequestPermission()` launcher prompting `POST_NOTIFICATIONS` on first launch on Android 13+ / API 33+ and wired Setup tab prompt button)
+- Updated `app/src/main/kotlin/com/synkro/server/ui/SynkroCompanionApp.kt` (updated `"Android 13-15"` copy to `"Android 13+"`, added API 33+ `"Grant Notification Permission (Android 13+)"` button, added `"OEM Background Freezer Guidance"` card covering Recents lock + Auto-start/Battery paths for Infinix/Transsion, Xiaomi/HyperOS, Samsung One UI, OPPO/Vivo/OnePlus, and wired explicit refresh confirmation)
+- Updated `app/src/main/kotlin/com/synkro/server/ui/CompanionViewModel.kt` (added `onNotificationPermissionResult(granted)` and `refreshCapabilities(showConfirmation: Boolean = false)` updating `statusBanner` with UTC timestamp + `X/9 available` summary even on no-op re-checks)
+- Updated `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/CapabilityRegistry.kt` (updated `"Android 13-15"` remediation strings to `"Android 13+"` and `"Android 15+"` for OTP note)
+- Updated `core-privileges/src/test/kotlin/com/synkro/server/core/privileges/CapabilityRegistryTest.kt` and `app/src/test/kotlin/com/synkro/server/ui/CompanionViewModelTest.kt`
+
+### 3. Local Static Audits Performed for Milestone 2 Checkpoint 1
+- **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **80 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers, **0 forbidden `.setProvider(...)` calls**, **0 remaining `"13-15"` copy strings** in non-test Kotlin files.
+- **Package-Path & Internal Import Check:** All **80 `.kt` files** match directory structure with **0 unresolved `com.synkro.server.*` internal imports**.
+- **SBSP/1 Golden Binary & Stream JSON Fixture Parity Check:** Python `struct` verification confirmed byte-for-byte wire layout alignment with all 6 `shared/fixtures/sbsp/*.bin` vectors (`client_hello.bin`, `server_hello.bin`, `video_config.bin`, `video_frame_idr.bin`, `input_touch.bin`, `input_key.bin`) and all 5 stream JSON fixtures.
+- **XML & Android 15 FGS Check:** **12/12 XML files valid**, **0 forbidden `dataSync` attributes**.
+- **TOML & Gradle Alias Audit:** `libs.versions.toml` verified against all 13 `*.gradle.kts` files — **0 unresolved library/bundle/plugin/version aliases**.
+- **Hilt DI Graph Audit:** Verified `StreamPolicyProvider`, `StreamBackendProvider`, `StreamSessionManager`, `SbspStreamServer`, `SynkroServerDependencies`, `SynkroCoreService`, and `CompanionViewModel` bindings in `SingletonComponent`.
+- **Boundary Audit:** `git diff --name-only -- shared/ docs/ management/ .github/` returned empty — zero files modified outside `server/android/`.
+
+### 4. Local Sandbox Build Blockers (Unchanged)
+- No local `gradle` binary / Android SDK / online Maven cache in this sandbox; full compilation and unit test execution (`:core-events:test`, `:core-server:test`, `:core-privileges:testDebugUnitTest`, `:app:testDebugUnitTest`, `assembleDebug`) will execute on GitHub Actions `Android Server CI`.
 
 ---
 

@@ -237,7 +237,7 @@ class DefaultCapabilityRegistry(
             )
         }
         val restrictedHint = if (perms.isAndroid13OrHigher) {
-            " On Android 13-15 sideloaded builds, open App Info -> menu -> 'Allow restricted settings' first."
+            " On Android 13+ sideloaded builds, open App Info -> menu -> 'Allow restricted settings' first."
         } else {
             ""
         }
@@ -279,14 +279,14 @@ class DefaultCapabilityRegistry(
                     put("sensitive_otp_redaction_possible", a15OtpNote)
                 },
                 remediation = if (a15OtpNote) {
-                    "Android 15 may redact sensitive OTP notifications for sideloaded listeners."
+                    "Android 15+ may redact sensitive OTP notifications for sideloaded listeners."
                 } else {
                     null
                 },
             )
         }
         val restrictedHint = if (perms.isAndroid13OrHigher) {
-            " On Android 13-15 sideloaded builds, open App Info -> menu -> 'Allow restricted settings' first."
+            " On Android 13+ sideloaded builds, open App Info -> menu -> 'Allow restricted settings' first."
         } else {
             ""
         }
@@ -343,7 +343,7 @@ class DefaultCapabilityRegistry(
             )
         }
         val restrictedHint = if (perms.isAndroid13OrHigher) {
-            " On Android 13-15 sideloaded builds, unlock 'Allow restricted settings' in App Info before granting SMS permissions."
+            " On Android 13+ sideloaded builds, unlock 'Allow restricted settings' in App Info before granting SMS permissions."
         } else {
             ""
         }

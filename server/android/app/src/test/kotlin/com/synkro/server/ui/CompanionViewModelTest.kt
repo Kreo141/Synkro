@@ -258,6 +258,19 @@ class CompanionViewModelTest {
             )
             assertTrue(publishedEvents.any { it.envelope.type == WsEventTypes.CAPABILITY_CHANGED })
 
+            // 4b. Explicit Re-Check Permissions updates statusBanner even when capability state is unchanged
+            viewModel.refreshCapabilities(showConfirmation = true)
+            val recheckBanner = viewModel.uiState.value.statusBanner
+            assertNotNull(recheckBanner)
+            assertTrue(recheckBanner!!.contains("Permissions re-checked at 10:20:00 UTC"))
+            assertTrue(recheckBanner.contains("/9 available"))
+
+            // 4c. POST_NOTIFICATIONS permission callback updates statusBanner
+            viewModel.onNotificationPermissionResult(granted = true)
+            assertTrue(viewModel.uiState.value.statusBanner!!.contains("Notification permission granted"))
+            viewModel.onNotificationPermissionResult(granted = false)
+            assertTrue(viewModel.uiState.value.statusBanner!!.contains("Notification permission denied"))
+
             // 5. Kill Switch -> stops server & closes pairing window
             viewModel.stopServerKillSwitch()
             assertEquals(1, serverControl.killSwitchCalls)

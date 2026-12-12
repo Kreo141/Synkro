@@ -249,6 +249,9 @@ pub enum StreamBackendPreference {
     MediaProjection,
 }
 
+/// Alias matching `stream.schema.json#/$defs/StreamBackend`.
+pub type StreamBackend = StreamBackendPreference;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StreamActiveBackend {

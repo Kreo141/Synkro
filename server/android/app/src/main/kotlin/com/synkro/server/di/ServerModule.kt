@@ -30,6 +30,11 @@ import com.synkro.server.core.server.http.DeviceStatusProvider
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.http.SynkroServerDependencies
+import com.synkro.server.core.server.stream.SbspStreamServer
+import com.synkro.server.core.server.stream.StreamBackendProvider
+import com.synkro.server.core.server.stream.StreamPolicyProvider
+import com.synkro.server.core.server.stream.StreamSessionManager
+import com.synkro.server.core.server.stream.UnimplementedStreamBackendProvider
 import com.synkro.server.core.server.tls.TlsCertificateProvider
 import com.synkro.server.core.server.ws.WsSessionRegistry
 import com.synkro.server.data.db.AuditLogDao
@@ -247,6 +252,34 @@ object ServerProvidesModule {
 
     @Provides
     @Singleton
+    fun provideStreamPolicyProvider(
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+    ): StreamPolicyProvider = object : StreamPolicyProvider {
+        override fun isScreenStreamEnabled(): Boolean = ownerSwitchesStore.current().screenStream
+        override fun isScreenInputEnabled(): Boolean = ownerSwitchesStore.current().screenInput
+    }
+
+    @Provides
+    @Singleton
+    fun provideStreamBackendProvider(): StreamBackendProvider = UnimplementedStreamBackendProvider()
+
+    @Provides
+    @Singleton
+    fun provideStreamSessionManager(
+        eventBus: SynkroEventBus,
+        backendProvider: StreamBackendProvider,
+        policyProvider: StreamPolicyProvider,
+        clock: Clock,
+    ): StreamSessionManager = StreamSessionManager(
+        eventBus = eventBus,
+        backendProvider = backendProvider,
+        policyProvider = policyProvider,
+        streamPortProvider = { ContractConstants.DEFAULT_STREAM_PORT },
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
     fun provideServerDependencies(
         config: SynkroServerConfig,
         pairingService: PairingService,
@@ -256,6 +289,7 @@ object ServerProvidesModule {
         wsSessionRegistry: WsSessionRegistry,
         deviceStatusProvider: DeviceStatusProvider,
         capabilitiesProvider: CapabilitiesProvider,
+        streamSessionManager: StreamSessionManager,
     ): SynkroServerDependencies = SynkroServerDependencies(
         config = config,
         pairingService = pairingService,
@@ -265,6 +299,7 @@ object ServerProvidesModule {
         wsSessionRegistry = wsSessionRegistry,
         deviceStatusProvider = deviceStatusProvider,
         capabilitiesProvider = capabilitiesProvider,
+        streamSessionManager = streamSessionManager,
     )
 
     @Provides
@@ -277,6 +312,21 @@ object ServerProvidesModule {
         tlsProvider = tlsProvider,
         onTlsHandshakeFailure = { ex ->
             Log.w("SynkroHttpServer", "TLS 1.3 handshake failed: ${ex.message}", ex)
+        },
+    )
+
+    @Provides
+    @Singleton
+    fun provideSbspStreamServer(
+        tlsProvider: TlsCertificateProvider,
+        streamSessionManager: StreamSessionManager,
+    ): SbspStreamServer = SbspStreamServer(
+        tlsProvider = tlsProvider,
+        sessionManager = streamSessionManager,
+        bindHost = "0.0.0.0",
+        port = ContractConstants.DEFAULT_STREAM_PORT,
+        onTlsHandshakeFailure = { ex ->
+            Log.w("SbspStreamServer", "SBSP/1 TLS 1.3 handshake failed: ${ex.message}", ex)
         },
     )
 }

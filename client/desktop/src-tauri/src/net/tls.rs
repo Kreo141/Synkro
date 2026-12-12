@@ -325,6 +325,16 @@ pub fn build_tls13_pinned_ws_config(expected_pin: &str) -> Result<ClientConfig, 
     build_tls13_pinned_client_config(expected_pin, vec![b"http/1.1".to_vec()])
 }
 
+/// TLS 1.3 SPKI-pinned `ClientConfig` configured for raw binary `SBSP/1` streaming on `:8444`.
+pub fn build_tls13_pinned_stream_config(expected_pin: &str) -> Result<ClientConfig, TlsPinError> {
+    build_tls13_pinned_client_config(expected_pin, Vec::new())
+}
+
+#[cfg(test)]
+pub(crate) fn test_crypto_provider() -> Arc<CryptoProvider> {
+    default_crypto_provider()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

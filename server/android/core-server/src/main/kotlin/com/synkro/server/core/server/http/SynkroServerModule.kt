@@ -12,6 +12,8 @@ import com.synkro.server.core.server.contract.ErrorEnvelope
 import com.synkro.server.core.server.contract.HealthResponse
 import com.synkro.server.core.server.contract.HealthStatus
 import com.synkro.server.core.server.contract.SynkroJson
+import com.synkro.server.core.server.stream.StreamSessionManager
+import com.synkro.server.core.server.stream.UnimplementedStreamBackendProvider
 import com.synkro.server.core.server.ws.CommandCancelHandler
 import com.synkro.server.core.server.ws.WsEndpointConfig
 import com.synkro.server.core.server.ws.WsSessionRegistry
@@ -76,6 +78,11 @@ data class SynkroServerDependencies(
             retryable = true,
         )
     },
+    val streamSessionManager: StreamSessionManager = StreamSessionManager(
+        eventBus = eventBus,
+        backendProvider = UnimplementedStreamBackendProvider(),
+        clock = config.clock,
+    ),
     val wsEndpointConfig: WsEndpointConfig = WsEndpointConfig(),
     val commandCancelHandler: CommandCancelHandler = CommandCancelHandler { _, _ -> },
     val additionalApiV1Routes: Route.() -> Unit = {},
@@ -254,6 +261,11 @@ fun Application.configureSynkroServer(deps: SynkroServerDependencies) {
                 tokenService = deps.tokenService,
                 deviceStatusProvider = deps.deviceStatusProvider,
                 capabilitiesProvider = deps.capabilitiesProvider,
+            )
+
+            configureStreamRoutes(
+                tokenService = deps.tokenService,
+                streamSessionManager = deps.streamSessionManager,
             )
 
             deps.additionalApiV1Routes(this)

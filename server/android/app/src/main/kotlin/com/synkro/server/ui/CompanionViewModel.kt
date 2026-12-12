@@ -17,6 +17,7 @@ import com.synkro.server.core.server.auth.PairingWindowState
 import com.synkro.server.core.server.auth.PendingPairingApproval
 import com.synkro.server.core.server.auth.TokenService
 import com.synkro.server.core.server.contract.CapabilitiesSnapshot
+import com.synkro.server.core.server.contract.FeatureStatus
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.tls.TlsCertificateProvider
@@ -35,6 +36,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.Clock
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 
 data class CompanionUiState(
@@ -260,23 +263,65 @@ class CompanionViewModel @Inject constructor(
         refreshCapabilities()
     }
 
-    fun refreshCapabilities() {
+    fun onNotificationPermissionResult(granted: Boolean) {
+        _uiState.update {
+            it.copy(
+                statusBanner = if (granted) {
+                    "Notification permission granted. Persistent server status and Kill Switch are visible."
+                } else {
+                    "Notification permission denied. Grant it in App Info to keep the persistent server notification visible."
+                },
+            )
+        }
+        refreshCapabilities(showConfirmation = false)
+    }
+
+    fun refreshCapabilities(showConfirmation: Boolean = false) {
         viewModelScope.launch {
             shizukuStateManager.refresh()
             val updated = capabilityRegistry.refreshAndNotify()
+            val confirmationBanner = if (showConfirmation) {
+                buildRefreshConfirmationBanner(updated)
+            } else {
+                null
+            }
             _uiState.update {
                 it.copy(
                     capabilities = updated,
                     shizukuState = shizukuStateManager.state.value,
                     hostAddress = hostAddressProvider.resolvePreferredHost(),
                     serverRunning = httpServer.isRunning,
+                    statusBanner = confirmationBanner ?: it.statusBanner,
                 )
             }
         }
     }
 
+    private fun buildRefreshConfirmationBanner(snapshot: CapabilitiesSnapshot): String {
+        val entries = listOf(
+            snapshot.features.screenStream,
+            snapshot.features.screenInput,
+            snapshot.features.notifications,
+            snapshot.features.sms,
+            snapshot.features.commands,
+            snapshot.features.location,
+            snapshot.features.files,
+            snapshot.features.connectivity,
+            snapshot.features.battery,
+        )
+        val availableCount = entries.count { it.status == FeatureStatus.AVAILABLE }
+        val actionNeededCount = entries.size - availableCount
+        val timeUtc = UTC_TIME_FORMATTER.format(clock.instant())
+        val suffix = if (actionNeededCount > 0) {
+            " ($actionNeededCount need setup)"
+        } else {
+            " (all ready)"
+        }
+        return "Permissions re-checked at $timeUtc UTC · $availableCount/${entries.size} available$suffix"
+    }
+
     fun refreshAll() {
-        refreshCapabilities()
+        refreshCapabilities(showConfirmation = false)
         viewModelScope.launch {
             refreshClientsAndAudit()
         }
@@ -319,5 +364,10 @@ class CompanionViewModel @Inject constructor(
     override fun onCleared() {
         countdownJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        private val UTC_TIME_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneOffset.UTC)
     }
 }
