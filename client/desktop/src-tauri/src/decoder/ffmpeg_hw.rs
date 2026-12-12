@@ -79,11 +79,11 @@ impl FfmpegVideoDecoder {
     }
 
     fn codec_id(&self) -> Result<ffmpeg::codec::Id, DecoderError> {
-        match self.config.codec {
+        match &self.config.codec {
             StreamCodec::H264 => Ok(ffmpeg::codec::Id::H264),
             StreamCodec::H265 => Ok(ffmpeg::codec::Id::HEVC),
             StreamCodec::Av1 => Ok(ffmpeg::codec::Id::AV1),
-            other => Err(DecoderError::UnsupportedCodec(other)),
+            other => Err(DecoderError::UnsupportedCodec(other.clone())),
         }
     }
 
@@ -186,7 +186,7 @@ impl FfmpegVideoDecoder {
             .data(0)
             .get(..y_bytes)
             .ok_or_else(|| {
-                DecoderError::InvalidFrame(format!(
+                DecoderError::DecodeFailed(format!(
                     "NV12 Y plane buffer shorter than expected ({} < {y_bytes})",
                     nv12_frame.data(0).len()
                 ))
@@ -196,7 +196,7 @@ impl FfmpegVideoDecoder {
             .data(1)
             .get(..uv_bytes)
             .ok_or_else(|| {
-                DecoderError::InvalidFrame(format!(
+                DecoderError::DecodeFailed(format!(
                     "NV12 UV plane buffer shorter than expected ({} < {uv_bytes})",
                     nv12_frame.data(1).len()
                 ))
