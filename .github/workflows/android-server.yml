@@ -68,6 +68,14 @@ jobs:
           gradle-version: "8.11.1"
           gradle-home-cache-cleanup: true
 
+      - name: Download and verify pinned scrcpy-server v3.3.4 (Apache-2.0)
+        run: |
+          mkdir -p server/android/feature-screen/src/main/assets
+          curl -fsSL \
+            "https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4" \
+            -o server/android/feature-screen/src/main/assets/scrcpy-server.jar
+          echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  server/android/feature-screen/src/main/assets/scrcpy-server.jar" | sha256sum -c -
+
       - name: Run all Android debug unit tests and assemble Debug APK
         working-directory: server/android
         run: gradle testDebugUnitTest assembleDebug --stacktrace

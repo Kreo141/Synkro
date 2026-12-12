@@ -13,6 +13,7 @@
 pub mod auth;
 pub mod contracts;
 pub mod decoder;
+pub mod mirror;
 pub mod net;
 pub mod stream;
 pub mod sync;
@@ -24,12 +25,14 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, watch, RwLock};
 
-use crate::auth::keystore::KeyringCredentialStore;
+use crate::auth::keystore::{CredentialStore, KeyringCredentialStore};
 use crate::auth::manager::AuthManager;
 use crate::auth::AuthState;
 use crate::contracts::{
-    CapabilitiesSnapshot, ClientOs, DeviceStatus, SYNKRO_DEFAULT_API_PORT,
+    CapabilitiesSnapshot, ClientOs, CreateStreamSessionRequest, DeviceStatus,
+    StreamSessionResponse, SYNKRO_DEFAULT_API_PORT,
 };
+use crate::mirror::{MirrorSessionManager, MirrorStartResult};
 use crate::net::http::{SynkroClientError, SynkroHttpClient};
 use crate::net::ws::{WsClient, WsClientConfig, WsControlCommand};
 use crate::net::DeviceEndpoint;
@@ -88,9 +91,11 @@ struct DeviceRuntimeHandle {
     ws_shutdown_tx: Option<watch::Sender<bool>>,
 }
 
-/// Shared application state managing paired devices, auth managers, and WebSocket event loops.
+/// Shared application state managing paired devices, auth managers, WebSocket event loops,
+/// and the native mirror subprocess controller.
 pub struct DesktopAppState {
     pub sync: SyncManager,
+    pub mirror: MirrorSessionManager,
     store: Arc<KeyringCredentialStore>,
     devices: RwLock<HashMap<String, DeviceRuntimeHandle>>,
 }
@@ -106,6 +111,7 @@ impl DesktopAppState {
     pub fn new() -> Self {
         Self {
             sync: SyncManager::new(),
+            mirror: MirrorSessionManager::new(),
             store: Arc::new(KeyringCredentialStore::default()),
             devices: RwLock::new(HashMap::new()),
         }
@@ -265,6 +271,63 @@ impl DesktopAppState {
         Ok(())
     }
 
+    /// Removes a stale or duplicate device profile locally (disconnecting WS and deleting OS keychain
+    /// credentials) without requiring the remote Android server to be reachable.
+    pub async fn remove_local_device_profile(&self, device_id: &str) {
+        let _ = self.disconnect_device_events(device_id).await;
+        self.devices.write().await.remove(device_id);
+        self.sync.remove_profile(device_id).await;
+        let _ = self.store.delete(device_id);
+    }
+
+    pub async fn start_mirror_session(
+        &self,
+        device_id: &str,
+        req: CreateStreamSessionRequest,
+    ) -> Result<MirrorStartResult, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let device_name = self
+            .sync
+            .get_profile(device_id)
+            .await
+            .map(|p| p.device_name)
+            .unwrap_or_else(|| device_id.to_owned());
+        self.mirror
+            .start_mirror_session(device_id.to_owned(), device_name, http, auth, req)
+            .await
+    }
+
+    pub async fn stop_mirror_session(&self) -> Result<(), SynkroClientError> {
+        self.mirror.stop_mirror_session().await
+    }
+
+    pub async fn send_mirror_global_action(&self, action_id: u8) -> Result<(), SynkroClientError> {
+        self.mirror.send_global_action(action_id).await
+    }
+
+    pub async fn send_mirror_clipboard(
+        &self,
+        text: String,
+        paste_immediately: bool,
+    ) -> Result<(), SynkroClientError> {
+        self.mirror.send_clipboard(text, paste_immediately).await
+    }
+
+    pub async fn send_mirror_text(&self, text: String) -> Result<(), SynkroClientError> {
+        self.mirror.send_text(text).await
+    }
+
+    pub async fn request_mirror_keyframe(&self) -> Result<(), SynkroClientError> {
+        self.mirror.request_keyframe().await
+    }
+
+    pub async fn set_mirror_screen_off(
+        &self,
+        turn_screen_off: bool,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
+        self.mirror.set_screen_off(turn_screen_off).await
+    }
+
     async fn require_device_handles(
         &self,
         device_id: &str,
@@ -410,6 +473,96 @@ async fn revoke_device(
 }
 
 #[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn remove_local_device_profile(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<(), String> {
+    state.remove_local_device_profile(&device_id).await;
+    Ok(())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn start_mirror_session(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: Option<CreateStreamSessionRequest>,
+) -> Result<MirrorStartResult, String> {
+    state
+        .start_mirror_session(&device_id, request.unwrap_or_default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn stop_mirror_session(state: tauri::State<'_, DesktopAppState>) -> Result<(), String> {
+    state
+        .stop_mirror_session()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn send_mirror_global_action(
+    state: tauri::State<'_, DesktopAppState>,
+    action_id: u8,
+) -> Result<(), String> {
+    state
+        .send_mirror_global_action(action_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn send_mirror_clipboard(
+    state: tauri::State<'_, DesktopAppState>,
+    text: String,
+    paste_immediately: bool,
+) -> Result<(), String> {
+    state
+        .send_mirror_clipboard(text, paste_immediately)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn send_mirror_text(
+    state: tauri::State<'_, DesktopAppState>,
+    text: String,
+) -> Result<(), String> {
+    state
+        .send_mirror_text(text)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn request_mirror_keyframe(state: tauri::State<'_, DesktopAppState>) -> Result<(), String> {
+    state
+        .request_mirror_keyframe()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn set_mirror_screen_off(
+    state: tauri::State<'_, DesktopAppState>,
+    turn_screen_off: bool,
+) -> Result<StreamSessionResponse, String> {
+    state
+        .set_mirror_screen_off(turn_screen_off)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::Manager as _;
@@ -426,6 +579,7 @@ pub fn run() {
         .setup(|app| {
             let state = app.state::<DesktopAppState>();
             state.sync.spawn_tauri_event_bridge(app.handle().clone());
+            state.mirror.spawn_tauri_event_bridge(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -440,7 +594,46 @@ pub fn run() {
             connect_device_events,
             disconnect_device_events,
             revoke_device,
+            remove_local_device_profile,
+            start_mirror_session,
+            stop_mirror_session,
+            send_mirror_global_action,
+            send_mirror_clipboard,
+            send_mirror_text,
+            request_mirror_keyframe,
+            set_mirror_screen_off,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Synkro Desktop Tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn remove_local_device_profile_clears_stale_profile_without_network() {
+        let state = DesktopAppState::new();
+        state
+            .sync
+            .upsert_profile(DeviceProfile {
+                device_id: "dev_stale_01".to_owned(),
+                device_name: "Old Stale Device".to_owned(),
+                client_id: "cli_stale".to_owned(),
+                tailscale_host: "100.64.0.99".to_owned(),
+                optional_lan_ip: None,
+                spki_sha256_pin: "sha256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU".to_owned(),
+                connection_state: DeviceConnectionState::Disconnected,
+                last_rtt_ms: None,
+                last_seen_seq: None,
+                last_status: None,
+                last_capabilities: None,
+            })
+            .await;
+
+        assert!(state.sync.get_profile("dev_stale_01").await.is_some());
+        state.remove_local_device_profile("dev_stale_01").await;
+        assert!(state.sync.get_profile("dev_stale_01").await.is_none());
+        assert_eq!(state.auth_state("dev_stale_01").await, AuthState::Unpaired);
+    }
 }

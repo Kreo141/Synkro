@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.synkro.server.core.privileges.OwnerSwitchesSnapshot
@@ -94,7 +95,14 @@ fun SynkroCompanionApp(
                             selectedTab = index
                             viewModel.refreshAll()
                         },
-                        text = { Text(title) },
+                        text = {
+                            Text(
+                                text = title,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
                     )
                 }
             }
@@ -353,6 +361,7 @@ private fun OwnerSwitchesCard(
             Text("Owner Master Switches", style = MaterialTheme.typography.titleMedium)
             SwitchRow("Screen Streaming", switches.screenStream) { v -> onUpdate { it.copy(screenStream = v) } }
             SwitchRow("Remote Input (uncheck for View-Only)", switches.screenInput) { v -> onUpdate { it.copy(screenInput = v) } }
+            SwitchRow("Clipboard Sync (Screen Stream)", switches.clipboardSync) { v -> onUpdate { it.copy(clipboardSync = v) } }
             SwitchRow("Notifications", switches.notifications) { v -> onUpdate { it.copy(notifications = v) } }
             SwitchRow("SMS Read", switches.smsRead) { v -> onUpdate { it.copy(smsRead = v) } }
             SwitchRow("SMS Send", switches.smsSend) { v -> onUpdate { it.copy(smsSend = v) } }

@@ -18,7 +18,11 @@ import {
 import { FILES_FEATURE_ID } from "./features/files/index.ts";
 import { LOCATION_FEATURE_ID } from "./features/location/index.ts";
 import { NOTIFICATIONS_FEATURE_ID } from "./features/notifications/index.ts";
-import { SCREEN_CONTROLS_FEATURE_ID } from "./features/screen-controls/index.ts";
+import {
+  SCREEN_CONTROLS_FEATURE_ID,
+  ScreenMirrorPanel,
+  useScreenMirrorStore,
+} from "./features/screen-controls/index.ts";
 import { SMS_FEATURE_ID } from "./features/sms/index.ts";
 import { TELEMETRY_FEATURE_ID } from "./features/telemetry/index.ts";
 import { getDesktopTransport, type HostDefaults } from "./lib/tauri.ts";
@@ -97,22 +101,50 @@ export function App() {
   const disconnectDevice = useDevicesStore((s) => s.disconnectDevice);
   const refreshDeviceSnapshot = useDevicesStore((s) => s.refreshDeviceSnapshot);
   const revokeDevice = useDevicesStore((s) => s.revokeDevice);
+  const removeLocalProfile = useDevicesStore((s) => s.removeLocalProfile);
   const handleDeviceEvent = useDevicesStore((s) => s.handleDeviceEvent);
   const dismissAlert = useDevicesStore((s) => s.dismissAlert);
+
+  const mirrorActiveDeviceId = useScreenMirrorStore((s) => s.activeDeviceId);
+  const mirrorActiveSession = useScreenMirrorStore((s) => s.activeSession);
+  const mirrorIsRunning = useScreenMirrorStore((s) => s.isRunning);
+  const mirrorBusy = useScreenMirrorStore((s) => s.busy);
+  const mirrorTurnScreenOff = useScreenMirrorStore((s) => s.turnScreenOff);
+  const mirrorTelemetry = useScreenMirrorStore((s) => s.telemetry);
+  const mirrorReceivedClipboard = useScreenMirrorStore(
+    (s) => s.receivedClipboard,
+  );
+  const mirrorStatusMessage = useScreenMirrorStore((s) => s.statusMessage);
+  const mirrorError = useScreenMirrorStore((s) => s.error);
+  const startMirror = useScreenMirrorStore((s) => s.startMirror);
+  const stopMirror = useScreenMirrorStore((s) => s.stopMirror);
+  const sendMirrorGlobalAction = useScreenMirrorStore(
+    (s) => s.sendGlobalAction,
+  );
+  const pushMirrorClipboard = useScreenMirrorStore((s) => s.pushClipboard);
+  const requestMirrorKeyframe = useScreenMirrorStore((s) => s.requestKeyframe);
+  const toggleMirrorScreenOff = useScreenMirrorStore((s) => s.toggleScreenOff);
+  const handleMirrorEvent = useScreenMirrorStore((s) => s.handleMirrorEvent);
+  const clearMirrorError = useScreenMirrorStore((s) => s.clearError);
 
   useEffect(() => {
     const transport = getDesktopTransport();
     void loadProfiles();
     void transport.getHostDefaults().then(setHostDefaults);
 
-    let unlisten: (() => void) | null = null;
+    let unlistenDevices: (() => void) | null = null;
+    let unlistenMirror: (() => void) | null = null;
     void transport.listenDeviceEvents(handleDeviceEvent).then((fn) => {
-      unlisten = fn;
+      unlistenDevices = fn;
+    });
+    void transport.listenMirrorEvents(handleMirrorEvent).then((fn) => {
+      unlistenMirror = fn;
     });
     return () => {
-      if (unlisten) unlisten();
+      if (unlistenDevices) unlistenDevices();
+      if (unlistenMirror) unlistenMirror();
     };
-  }, [loadProfiles, handleDeviceEvent]);
+  }, [loadProfiles, handleDeviceEvent, handleMirrorEvent]);
 
   const activeDevice =
     profiles.find((p) => p.device_id === selectedDeviceId) ?? null;
@@ -166,6 +198,7 @@ export function App() {
             onDisconnect={(id) => void disconnectDevice(id)}
             onRefreshSnapshot={(id) => void refreshDeviceSnapshot(id)}
             onRevoke={(id) => void revokeDevice(id)}
+            onRemoveLocalProfile={(id) => void removeLocalProfile(id)}
             onDismissAlert={(alertId) => {
               if (activeDevice) dismissAlert(activeDevice.device_id, alertId);
             }}
@@ -261,6 +294,38 @@ export function App() {
                 onRefresh={() => void refreshDeviceSnapshot(activeDevice.device_id)}
               />
             </div>
+          ) : activeModule === SCREEN_CONTROLS_FEATURE_ID ? (
+            <ScreenMirrorPanel
+              device={activeDevice}
+              activeDeviceId={mirrorActiveDeviceId}
+              activeSession={mirrorActiveSession}
+              isRunning={mirrorIsRunning}
+              busy={mirrorBusy}
+              turnScreenOff={mirrorTurnScreenOff}
+              telemetry={mirrorTelemetry}
+              receivedClipboard={mirrorReceivedClipboard}
+              statusMessage={mirrorStatusMessage}
+              error={mirrorError}
+              onStartMirror={(deviceId, req) => {
+                void startMirror(deviceId, req).catch(() => {});
+              }}
+              onStopMirror={() => {
+                void stopMirror().catch(() => {});
+              }}
+              onGlobalAction={(actionId) => {
+                void sendMirrorGlobalAction(actionId);
+              }}
+              onPushClipboard={(text, pasteImmediately) => {
+                void pushMirrorClipboard(text, pasteImmediately);
+              }}
+              onRequestKeyframe={() => {
+                void requestMirrorKeyframe();
+              }}
+              onToggleScreenOff={() => {
+                void toggleMirrorScreenOff();
+              }}
+              onClearError={clearMirrorError}
+            />
           ) : (
             <section className="rounded-xl border border-synkro-border bg-synkro-surface p-6 max-w-3xl space-y-3">
               <h2 className="text-base font-semibold text-white">

@@ -9,9 +9,11 @@ import {
   SYNKRO_SBSP_PROTOCOL,
   type CapabilitiesSnapshot,
   type ClientOs,
+  type CreateStreamSessionRequest,
   type DeviceStatus,
   type ErrorBody,
   type HealthResponse,
+  type StreamSessionResponse,
   type WsAuthOkPayload,
   type WsEnvelope,
   type WsServerShuttingDownPayload,
@@ -19,6 +21,9 @@ import {
 } from "../contracts/v1.ts";
 
 export const TAURI_SYNKRO_EVENT_CHANNEL = "synkro://device-event" as const;
+export const TAURI_MIRROR_TELEMETRY_EVENT = "synkro://mirror-telemetry" as const;
+export const TAURI_MIRROR_STATE_EVENT = "synkro://mirror-state" as const;
+export const TAURI_MIRROR_CLIPBOARD_EVENT = "synkro://mirror-clipboard" as const;
 
 export interface DesktopRuntimeInfo {
   app_version: string;
@@ -90,6 +95,50 @@ export interface DeviceEventEnvelope {
   event: WsClientEvent;
 }
 
+export interface MirrorTelemetry {
+  fps: number;
+  rtt_ms: number | null;
+  decoder_backend: string;
+  backend_mode: string;
+  width: number;
+  height: number;
+  rotation_deg: number;
+  dropped_frames: number;
+  bitrate_bps: number;
+  screen_on: boolean;
+  flag_secure: boolean;
+  turn_screen_off: boolean;
+}
+
+export type MirrorChildEvent =
+  | {
+      kind: "connected";
+      width: number;
+      height: number;
+      rotation_deg: number;
+      decoder_backend: string;
+      backend_mode: string;
+      input_capabilities: number;
+    }
+  | ({ kind: "telemetry" } & MirrorTelemetry)
+  | { kind: "clipboard_received"; sequence: number; text: string }
+  | { kind: "screen_off_toggle_requested" }
+  | { kind: "stream_error"; code: string; reason: string }
+  | { kind: "stalled"; silent_for_ms: number }
+  | { kind: "closed"; reason: string };
+
+export interface MirrorEventEnvelope {
+  device_id: string;
+  session_id: string;
+  event: MirrorChildEvent;
+}
+
+export interface MirrorStartResult {
+  session: StreamSessionResponse;
+  launched: boolean;
+  message: string;
+}
+
 export interface FetchDeviceHealthParams {
   host: string;
   apiPort?: number;
@@ -118,8 +167,22 @@ export interface DesktopTransport {
   connectDeviceEvents(deviceId: string): Promise<void>;
   disconnectDeviceEvents(deviceId: string): Promise<void>;
   revokeDevice(deviceId: string): Promise<void>;
+  removeLocalDeviceProfile(deviceId: string): Promise<void>;
+  startMirrorSession(
+    deviceId: string,
+    request?: CreateStreamSessionRequest,
+  ): Promise<MirrorStartResult>;
+  stopMirrorSession(): Promise<void>;
+  sendMirrorGlobalAction(actionId: number): Promise<void>;
+  sendMirrorClipboard(text: string, pasteImmediately: boolean): Promise<void>;
+  sendMirrorText(text: string): Promise<void>;
+  requestMirrorKeyframe(): Promise<void>;
+  setMirrorScreenOff(turnScreenOff: boolean): Promise<StreamSessionResponse>;
   listenDeviceEvents(
     handler: (envelope: DeviceEventEnvelope) => void,
+  ): Promise<() => void>;
+  listenMirrorEvents(
+    handler: (envelope: MirrorEventEnvelope) => void,
   ): Promise<() => void>;
 }
 
@@ -253,6 +316,79 @@ class TauriDesktopTransport implements DesktopTransport {
     await invoke<void>("revoke_device", { deviceId });
   }
 
+  async removeLocalDeviceProfile(deviceId: string): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("remove_local_device_profile", { deviceId });
+  }
+
+  async startMirrorSession(
+    deviceId: string,
+    request?: CreateStreamSessionRequest,
+  ): Promise<MirrorStartResult> {
+    if (!this.isNativeTauri()) {
+      throw new Error(
+        "Native screen mirroring requires the Tauri desktop runtime with native-video enabled.",
+      );
+    }
+    return invoke<MirrorStartResult>("start_mirror_session", {
+      deviceId,
+      request: request ?? null,
+    });
+  }
+
+  async stopMirrorSession(): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("stop_mirror_session");
+  }
+
+  async sendMirrorGlobalAction(actionId: number): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("send_mirror_global_action", { actionId });
+  }
+
+  async sendMirrorClipboard(
+    text: string,
+    pasteImmediately: boolean,
+  ): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("send_mirror_clipboard", { text, pasteImmediately });
+  }
+
+  async sendMirrorText(text: string): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("send_mirror_text", { text });
+  }
+
+  async requestMirrorKeyframe(): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("request_mirror_keyframe");
+  }
+
+  async setMirrorScreenOff(
+    turnScreenOff: boolean,
+  ): Promise<StreamSessionResponse> {
+    if (!this.isNativeTauri()) {
+      throw new Error(
+        "Screen-off control requires an active native mirror session.",
+      );
+    }
+    return invoke<StreamSessionResponse>("set_mirror_screen_off", {
+      turnScreenOff,
+    });
+  }
+
   async listenDeviceEvents(
     handler: (envelope: DeviceEventEnvelope) => void,
   ): Promise<() => void> {
@@ -266,6 +402,30 @@ class TauriDesktopTransport implements DesktopTransport {
       },
     );
     return unlisten;
+  }
+
+  async listenMirrorEvents(
+    handler: (envelope: MirrorEventEnvelope) => void,
+  ): Promise<() => void> {
+    if (!this.isNativeTauri()) {
+      return () => {};
+    }
+    const unlisteners = await Promise.all([
+      listen<MirrorEventEnvelope>(TAURI_MIRROR_TELEMETRY_EVENT, (event) => {
+        handler(event.payload);
+      }),
+      listen<MirrorEventEnvelope>(TAURI_MIRROR_STATE_EVENT, (event) => {
+        handler(event.payload);
+      }),
+      listen<MirrorEventEnvelope>(TAURI_MIRROR_CLIPBOARD_EVENT, (event) => {
+        handler(event.payload);
+      }),
+    ]);
+    return () => {
+      for (const unlisten of unlisteners) {
+        unlisten();
+      }
+    };
   }
 }
 

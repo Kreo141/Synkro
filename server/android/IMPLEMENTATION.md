@@ -24,8 +24,9 @@
 
 | Task | Scope | Status | Notes |
 | :--- | :--- | :--- | :--- |
-| **S-07** | `SBSP/1` TLS 1.3 framed server (`:8444`), wire codec, single-use `stream_token` handshake, congestion frame-dropper, rotation race guard, `KEEPALIVE_PING`/`PONG`, and `/api/v1/stream/sessions` REST lifecycle + `:app` wiring | **Authored Offline (Pending CI Verification)** | Pure-JVM codec/server/REST in `:core-server` with byte-for-byte parity on all 6 `shared/fixtures/sbsp/*.bin` vectors and 5 stream JSON fixtures; wired into `:app` (`ServerModule`, `SynkroCoreService` + Kill Switch) with honest `UnimplementedStreamBackendProvider` (`501 PRIVILEGE_REQUIRED`) until S-08/S-10. |
-| **M1 Polish (4 items)** | `POST_NOTIFICATIONS` runtime prompt (API 33+), `"Android 13-15"` -> `"Android 13+"` copy update, OEM Background Freezer Guidance Card, and explicit `Re-Check Permissions` banner feedback | **Authored Offline (Pending CI Verification)** | Updated `MainActivity`, `SynkroCompanionApp`, `CompanionViewModel`, `CapabilityRegistry`, and unit tests (`CapabilityRegistryTest`, `CompanionViewModelTest`). |
+| **S-07** | `SBSP/1` TLS 1.3 framed server (`:8444`), wire codec, single-use `stream_token` handshake, congestion frame-dropper, rotation race guard, `KEEPALIVE_PING`/`PONG`, and `/api/v1/stream/sessions` REST lifecycle + `:app` wiring | **Verified Live on Android 16** | Pure-JVM codec/server/REST in `:core-server` with byte-for-byte parity on all 6 `shared/fixtures/sbsp/*.bin` vectors and 5 stream JSON fixtures; live Infinix X6853 Shizuku (`uid=2000, v13`) + TLS 1.3 verified PASS. |
+| **M1 Polish (4 items)** | `POST_NOTIFICATIONS` runtime prompt (API 33+), `"Android 13-15"` -> `"Android 13+"` copy update, OEM Background Freezer Guidance Card, and explicit `Re-Check Permissions` banner feedback | **Verified Live on Android 16** | Updated `MainActivity`, `SynkroCompanionApp`, `CompanionViewModel`, `CapabilityRegistry`, and unit tests. |
+| **S-08 + S-09** | `ShizukuScrcpyAdapter` (pinned `scrcpy-server` v3.3.4 SHA-256 verified, SELinux-safe Shizuku `UserService` + nonce-authenticated loopback bridge, video/control translators, H.264/H.265 SPS rotation detection, dynamic `PATCH` reconfigure) + Physical Screen-Off (`SET_DISPLAY_POWER` with guaranteed restore) + Bi-Directional Clipboard Sync + 1-line tab wrap fix | **Authored Offline (Pending CI Verification)** | Implemented in `:feature-screen` with AIDL `ISynkroScrcpyUserService`, `SynkroScrcpyUserService`, `ShizukuScrcpyAdapter`, `ShizukuScrcpyStreamBackendProvider`, `OwnerSwitchesSnapshot.clipboardSync`, Hilt wiring in `ServerModule`, and unit tests (`ScrcpyProtocolTest`, `ShizukuScrcpyAdapterTest`). |
 
 ---
 
@@ -131,17 +132,39 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
   - Added guarded `android.util.Log` diagnostics (`SynkroShizuku` tag, wrapped in `runCatching` for JVM unit-test safety) in `AndroidShizukuStateManager` on binder received/dead, state transitions, permission results, and errors.
   - Aligned `CompanionViewModel.buildRefreshConfirmationBanner` wording with Desktop to distinguish full available, degraded, and action-needed counts (`X/9 available · Y degraded · Z need setup`) and expanded `CompanionViewModelTest`.
 
-### 3. Local Static Audits Performed for Milestone 2 Checkpoint 1
-- **Kotlin Nested Block-Comment & Lexical Balance Check:** Verified all **80 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced braces/parens/strings across Kotlin interpolation and backtick identifiers, **0 forbidden `.setProvider(...)` calls**, **0 remaining `"13-15"` copy strings** in non-test Kotlin files.
-- **Package-Path & Internal Import Check:** All **80 `.kt` files** match directory structure with **0 unresolved `com.synkro.server.*` internal imports**.
-- **SBSP/1 Golden Binary & Stream JSON Fixture Parity Check:** Python `struct` verification confirmed byte-for-byte wire layout alignment with all 6 `shared/fixtures/sbsp/*.bin` vectors (`client_hello.bin`, `server_hello.bin`, `video_config.bin`, `video_frame_idr.bin`, `input_touch.bin`, `input_key.bin`) and all 5 stream JSON fixtures.
-- **XML & Android 15 FGS Check:** **12/12 XML files valid**, **0 forbidden `dataSync` attributes**.
-- **TOML & Gradle Alias Audit:** `libs.versions.toml` verified against all 13 `*.gradle.kts` files — **0 unresolved library/bundle/plugin/version aliases**.
-- **Hilt DI Graph Audit:** Verified `StreamPolicyProvider`, `StreamBackendProvider`, `StreamSessionManager`, `SbspStreamServer`, `SynkroServerDependencies`, `SynkroCoreService`, and `CompanionViewModel` bindings in `SingletonComponent`.
-- **Boundary Audit:** `git diff --name-only -- shared/ docs/ management/ .github/` returned empty — zero files modified outside `server/android/`.
+### 3. Milestone 2 Checkpoint 2 (`S-08` + `S-09` + Tab Wrap Fix) — Files Created & Modified
 
-### 4. Local Sandbox Build Blockers (Unchanged)
-- No local `gradle` binary / Android SDK / online Maven cache in this sandbox; full compilation and unit test execution (`:core-events:test`, `:core-server:test`, `:core-privileges:testDebugUnitTest`, `:app:testDebugUnitTest`, `assembleDebug`) will execute on GitHub Actions `Android Server CI`.
+#### `:feature-screen`
+- Updated `feature-screen/build.gradle.kts` (enabled `buildFeatures { aidl = true; buildConfig = true }`)
+- Updated `feature-screen/consumer-rules.pro` (kept `SynkroScrcpyUserService` and `ISynkroScrcpyUserService` for Shizuku reflection)
+- Added `feature-screen/src/main/aidl/com/synkro/server/feature/screen/shizuku/ISynkroScrcpyUserService.aidl`
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/scrcpy/ScrcpyAssetVerifier.kt` (pinned `scrcpy-server` v3.3.4 SHA-256 `8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e`, Apache-2.0 attribution, `503 ENCODER_UNAVAILABLE` on missing/tampered asset)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/scrcpy/H264SpsParser.kt` (`VideoSpsDimensionParser` extracting H.264/H.265 SPS dimensions on portrait <-> landscape rotation)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/scrcpy/ScrcpyVideoStreamParser.kt` (1B dummy, 64B device name, 12B codec meta, 12B frame headers, 16 MiB cap, `FLAG_CONFIG`/`FLAG_KEY_FRAME`/delta decoding)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/scrcpy/ScrcpyControlEncoder.kt` (big-endian scrcpy 3.3.4 opcodes: `0x00` key 14B, `0x01` text, `0x02` touch 32B, `0x03` scroll 21B i16fp, `0x05`/`0x06`/`0x0B` + key-tap global actions, `0x09` clipboard, `0x0A` display power 2B, `0x11` reset video 1B, v3.3.4 CLI args)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/scrcpy/ScrcpyDeviceMessageParser.kt` (`0x00` clipboard with UTF-8 boundary-safe 65,527B cap, `0x01` ack, `0x02` UHID skip)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/shizuku/SynkroScrcpyUserService.kt` (`@Keep` Shizuku `UserService` running as `uid 2000` `shell`: extracts/verifies `/data/local/tmp/synkro_scrcpy_server_3.3.4.jar`, launches `app_process`, drains logs to `SynkroScrcpyProc`, connects `localabstract:scrcpy_<scid>` video+control sockets, bridges to nonce-authenticated loopback TCP ports, and guarantees `SET_DISPLAY_POWER(on=true)` + `KEYCODE_WAKEUP` fallback on stop/EOF/crash/destroy)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/shizuku/ShizukuScrcpyUserServiceClient.kt` (`DisplayMetricsProvider`, `DeviceStatusDisplayMetricsProvider`, `ScrcpyUserServiceHandle`, `AndroidShizukuUserServiceConnector`)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/shizuku/ShizukuScrcpyAdapter.kt` (`StreamBackendAdapter` implementation: nonce-authenticated loopback listeners, rotation dimension detection emitting `VIDEO_CONFIG` + `DISPLAY_STATE`, zero-restart `turn_screen_off` toggle via `PATCH`, seamless child restart on `max_dimension`/`max_fps`/`bitrate_bps` `PATCH`, owner-switch-gated bi-directional clipboard sync, `ERR_SHIZUKU_DIED` on binder death, guaranteed display power restore)
+- Added `feature-screen/src/main/kotlin/com/synkro/server/feature/screen/shizuku/ShizukuScrcpyStreamBackendProvider.kt`
+- Added JUnit 4 unit test suites:
+  - `feature-screen/src/test/kotlin/com/synkro/server/feature/screen/scrcpy/ScrcpyProtocolTest.kt`
+  - `feature-screen/src/test/kotlin/com/synkro/server/feature/screen/shizuku/ShizukuScrcpyAdapterTest.kt`
+
+#### `:core-privileges` & `:app`
+- Updated `core-privileges/src/main/kotlin/com/synkro/server/core/privileges/OwnerMasterSwitches.kt` (added `clipboardSync: Boolean = true`, persisted via `KEY_CLIPBOARD_SYNC`)
+- Updated `app/src/main/kotlin/com/synkro/server/di/ServerModule.kt` (bound `ShizukuScrcpyStreamBackendProvider` into `StreamSessionManager`)
+- Updated `app/src/main/kotlin/com/synkro/server/ui/SynkroCompanionApp.kt` (1-line tab label fix: `maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis` + `"Clipboard Sync (Screen Stream)"` switch row)
+
+### 4. Local Static Audits Performed for Milestone 2 Checkpoint 2
+- **Kotlin Lexical, Nested Block-Comment & Internal Import Check:** Verified all **91 `.kt` files** — **0 nested `/*` or unclosed block comments**, balanced delimiters/strings, **0 unresolved `com.synkro.server.*` internal imports**, **0 forbidden `.setProvider(...)` calls**.
+- **AIDL Syntax & Contract Check:** Verified `ISynkroScrcpyUserService.aidl` package, method signatures, and `in` direction tags match `SynkroScrcpyUserService.kt` and `AndroidShizukuUserServiceConnector` 1:1.
+- **H.264 SPS Parser Verification:** Verified Annex-B H.264 SPS decoding against `1080x2400`, `2400x1080`, and `720x1600` bitstreams.
+- **XML, TOML/Gradle & Hilt DI Check:** All **12/12 XML files** valid (0 `dataSync`, `ShizukuProvider` + `<queries>` intact), all Gradle/TOML aliases valid, Hilt `SingletonComponent` graph complete.
+- **Boundary Audit:** Zero files modified outside `server/android/`.
+
+### 5. Local Sandbox Build Blockers (Unchanged)
+- No local `gradle` binary / Android SDK / online Maven cache in this sandbox; full compilation, AIDL generation, and unit tests (`:core-events:test`, `:core-server:test`, `:core-privileges:testDebugUnitTest`, `:feature-screen:testDebugUnitTest`, `:app:testDebugUnitTest`, `assembleDebug`) will execute on GitHub Actions `Android Server CI`.
 
 ---
 

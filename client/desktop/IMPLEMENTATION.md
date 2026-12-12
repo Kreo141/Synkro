@@ -16,7 +16,9 @@
 | **C-05** | Desktop Pairing Wizard, Device Switcher & Capability Banner UI | **CI Verified (Green)** | Passed `frontend-check`, `rust-headless-tests`, and `tauri-desktop-check` (`1817a08`) on `ubuntu-latest` & `windows-latest`. |
 | **C-06** | Spike — Rust `ffmpeg-next` (VA-API / D3D11VA / SW) + `wgpu` NV12 window prototype | **CI Verified (Headless Green; GPU Smoke Harness Ready)** | Passed `rust-headless-tests` (`decoder::` & `viewport::`) and `tauri-desktop-check` (`1817a08`) on Linux & Windows; `native-video` `mirror_spike` ready for manual GPU run. |
 | **IG-1 / I-01** | Live Kotlin `:core-server` ↔ Rust Desktop E2E Integration Test Suite | **CI Verified & Real-Device Signed Off (`1b8cd87`)** | Passed automated live Kotlin↔Rust E2E gate (`integration-m1.yml`) and real-device pairing/status/WS verification. |
-| **C-07** | Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG` & bounded(2) drop-stale video channel | **Authored (Pending M2 Checkpoint 1 CI Run)** | Static Rust lexer/crate/feature-gate audit + golden binary fixture cross-checks passed locally; full `cargo test --no-default-features` & `cargo check` ready for Linux + Windows CI. |
+| **C-07** | Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG` & bounded(2) drop-stale video channel | **CI Verified (Green)** | Passed `rust-headless-tests` & live Android 16 Shizuku hardware checkpoint verification. |
+| **C-08** | Wire `SBSP/1` frames into `ffmpeg-next` + `wgpu` isolated `--mirror-session` window with rotation resize, `FLAG_DISCONTINUITY`→`REQUEST_KEYFRAME`, and HUD overlay | **Authored (Pending M2 Checkpoint 2 CI Run)** | Static Rust lexer/crate/feature-gate audit (29 `.rs` files) + Node v26 TS import/syntax checks passed locally; ready for Linux (`ubuntu-24.04` FFmpeg 6.1) + Windows (`windows-latest` LGPL FFmpeg 6.1) CI. |
+| **C-09** | HiDPI pointer/drag/scroll, keyboard (`INPUT_KEY` + UTF-8 `INPUT_TEXT` + `Alt+*` shortcuts), clipboard sync, navigation toolbar, screen-off toggle & `"Remove Local Profile"` | **Authored (Pending M2 Checkpoint 2 CI Run)** | Headless Rust unit tests (`keymap.rs`, `pipeline.rs`, `ipc.rs`, `remove_local_device_profile`) & Vitest Node SSR/store tests (`screen-controls.test.ts`, `devices.test.ts`) ready for CI. |
 
 ---
 
@@ -38,9 +40,15 @@
   - `DeviceSwitcher.tsx` & `ConnectionBadge.tsx`: Device selector, Connect/Disconnect WSS, Refresh Snapshot, Self-Revoke, live connection/RTT/Shizuku badges, and Android device hardware/display summary.
   - `CapabilityBanner.tsx`: Renders all 9 features from `CapabilitiesSnapshot` with status pills (`available`, `degraded`, `permission_required`, `privilege_required`, `disabled_by_owner`, `unsupported_on_os`), key `details` (screen backend, SMS read-only caveats, restricted storage paths), and prominent actionable `remediation` text.
   - `devices.test.ts`: Node-environment Vitest suite testing QR URI parsing, Zustand store lifecycle/WS event transitions, and SSR rendering (`react-dom/server`) of `CapabilityBanner` & `PairingWizard` against `shared/fixtures/json/valid/device-capabilities.json` and degraded/permission-missing states.
+- **Screen Mirror Controls Feature (`src/features/screen-controls/`, Tasks C-08 & C-09):**
+  - `store.ts`: Zustand store (`createScreenMirrorStore` + `useScreenMirrorStore`) managing mirror launch/stop, live `MirrorTelemetry` HUD state, screen-off toggle (`PATCH /stream/sessions/{sessionId}`), SBSP/1 `INPUT_GLOBAL_ACTION` constants (`0x01`–`0x09`), desktop-to-Android clipboard push/paste, and received Android clipboard previews.
+  - `ScreenMirrorPanel.tsx`: Responsive dark control deck with Launch/Stop Native Mirror button (disabled when disconnected), Live HUD Telemetry Strip (FPS, RTT, HW/SW Decoder badge, Resolution & Rotation, Bitrate, Dropped frames, `FLAG_SECURE`, Screen-Off), 9-button Android Navigation Toolbar + Force Keyframe + live Screen Off toggle, and Bi-Directional Clipboard Sync bar.
+  - `screen-controls.test.ts`: Node-environment Vitest tests verifying store lifecycle, telemetry/clipboard/close event handling, and `ScreenMirrorPanel` SSR output (`renderToStaticMarkup`).
+- **Stale Local Profile Cleanup (`DeviceSwitcher.tsx`, `devices/store.ts`, `devices.test.ts`):**
+  - Added `"Remove Local Profile"` button + `removeLocalProfile` store action backed by `remove_local_device_profile` Tauri command so stale pre-reinstall duplicate profiles can be deleted locally without contacting an unreachable server.
 - **Dashboard Shell (`src/App.tsx`):**
-  - Milestone 1 management shell hosting the `DeviceSwitcher`, `ConnectionBadge` header, `PairingWizard`, `CapabilityBanner`, and 8-module navigation rail with live capability status dots.
-- **Future Milestone Stubs (`src/features/{screen-controls,notifications,sms,files,location,console,telemetry}/index.ts`).**
+  - Subscribes to `listenMirrorEvents`, routes `Native Screen Mirror` sidebar item to `<ScreenMirrorPanel />`, and passes `onRemoveLocalProfile` to `<DeviceSwitcher />`.
+- **Future Milestone Stubs (`src/features/{notifications,sms,files,location,console,telemetry}/index.ts`).**
 
 ### 2.2 Rust Tauri v2 Core (`client/desktop/src-tauri/`, Tasks C-01..C-04 & C-06)
 - **Manifest & Tauri v2 Shell:**
@@ -59,11 +67,19 @@
   - `src/viewport/renderer.rs` & `src/viewport/window.rs` (`#[cfg(feature = "native-video")]`): `Nv12WgpuRenderer` (`wgpu` 24, `PresentMode::Mailbox` fallback `Fifo`) + `winit 0.30` `ApplicationHandler` mirror window loop.
   - `examples/mirror_spike.rs` (`required-features = ["native-video"]`): Standalone native window smoke harness decoding an Annex-B H.264 file or generating synthetic 1080p60 NV12 frames and logging decode+render latency (<15 ms target) and active `DecoderBackend`.
 - **`SBSP/1` Binary Stream Client & REST Stream Session API (`src/stream/` & `src/net/http.rs`, Task C-07 — Milestone 2 Checkpoint 1):**
-  - `src/net/http.rs`: Added typed SPKI-pinned REST stream session methods: `create_stream_session` (handling `201 Created` & `202 Accepted`), `get_stream_session`, `patch_stream_session`, `delete_stream_session` (`204`), and `request_stream_keyframe` (`202`), with path-segment validation.
-  - `src/net/tls.rs`: Added `build_tls13_pinned_stream_config` (TLS 1.3-only SPKI-pinned `ClientConfig` with empty ALPN for raw `:8444` binary stream).
-  - `src/stream/protocol.rs`: Big-endian `SBSP/1` wire codec (48-byte `ClientHello`, 24-byte `ServerHello`, 12-byte `FrameHeader`), pre-allocation payload cap enforcement (`16 MiB` video / `64 KiB` control), strict 43-char unpadded base64url `stream_token` decoder (`[u8; 32]`), all 7 downlink (`0x01`–`0x06`, `0x7F`) + 8 uplink (`0x81`–`0x88`) frame types, and byte-for-byte parity unit tests against all 6 golden fixtures in `shared/fixtures/sbsp/*.bin`.
-  - `src/stream/queue.rs`: Bounded(2) drop-stale `VideoPacketQueue` that evicts the oldest stale `VIDEO_FRAME` on backpressure (marking `VIDEO_FLAG_DISCONTINUITY` and counting drops) while **never** dropping `VIDEO_CONFIG`.
-  - `src/stream/client.rs`: Full-duplex TLS 1.3 SPKI-pinned `SbspClient` (`tokio-rustls`) enforcing `TCP_NODELAY = true`, `ClientHello`→`ServerHello` status mapping, `KEEPALIVE_PING` (2s default) / `KEEPALIVE_PONG` RTT + bitrate/drop telemetry, 5s stall detector, async `SbspUplinkSender` API ready for C-08/C-09, and 4 live loopback TLS 1.3 mock-server tests (using `rcgen` dev-dependency). 100% headless-CI compatible (zero `native-video`/`tauri` dependencies).
+  - `src/net/http.rs`: Added typed SPKI-pinned REST stream session methods: `create_stream_session` (`201`/`202`), `get_stream_session`, `patch_stream_session`, `delete_stream_session` (`204`), and `request_stream_keyframe` (`202`).
+  - `src/net/tls.rs`: Added `build_tls13_pinned_stream_config` (TLS 1.3-only SPKI-pinned `ClientConfig` with empty ALPN for `:8444`).
+  - `src/stream/{protocol,queue,client}.rs`: Big-endian `SBSP/1` codec with 6 golden fixture parity tests, bounded(2) drop-stale `VideoPacketQueue` (never dropping `VIDEO_CONFIG`), and full-duplex TLS 1.3 `SbspClient` with `TCP_NODELAY`, keepalive RTT/stall detection, and 4 loopback TLS tests.
+- **Subprocess Native Mirror Pipeline & Interactive Viewport (`src/mirror/`, `src/viewport/{keymap,renderer,window}.rs`, `src/decoder/ffmpeg_hw.rs`, `src/main.rs`, `src/lib.rs`, Tasks C-08 & C-09):**
+  - `Cargo.toml`: Updated `ffmpeg-next = { version = "6.1", default-features = false, features = ["codec", "software-scaling"], optional = true }` so `--features custom-protocol,native-video` compiles cleanly against FFmpeg 6.1 on `ubuntu-24.04` and `windows-latest` while dynamically linking ONLY LGPL-2.1 `libavcodec`, `libavutil`, and `libswscale`.
+  - `src/decoder/ffmpeg_hw.rs`: Updated to `ffmpeg_next::util::format::Pixel`, `ffmpeg::util::error::EAGAIN`, raw `AVPixelFormat` HW surface checks (`AV_PIX_FMT_VAAPI`/`AV_PIX_FMT_D3D11`), and bounds-checked NV12 plane slicing.
+  - `src/viewport/renderer.rs`: Added `wgpu 24` `depth_slice: None` on `RenderPassColorAttachment`.
+  - `src/viewport/keymap.rs` (always compiled & headless-tested): Translates keys + modifiers into Android `KeyEvent.KEYCODE_*` + `META_*` (`INPUT_KEY`), routes shifted symbols/non-ASCII UTF-8 via `INPUT_TEXT` (<= 4096B), maps `Escape`→`BACK` and `Alt+Left/H/S/N/Q/P/R/Up/Down/O` mirror shortcuts, plus `#[cfg(feature = "native-video")] map_winit_key_event`.
+  - `src/viewport/window.rs`: Added `run_interactive_mirror_window` (`InteractiveMirrorApp`) with live rotation/aspect-ratio resize, ~2 Hz HUD title + telemetry emission, HiDPI left-click press/drag/release/focus-cancel `INPUT_TOUCH`, right-click `BACK`, middle-click `HOME`, wheel `INPUT_SCROLL`, and keyboard/shortcut forwarding.
+  - `src/mirror/ipc.rs`: Subprocess JSON-lines IPC structs (`MirrorLaunchConfig` with redacted `Debug`, `MirrorTelemetry`, `MirrorChildEvent`, `MirrorParentCommand`) + round-trip unit tests.
+  - `src/mirror/pipeline.rs` (always compiled & headless-tested): `StreamDecodeController<D: VideoDecoder>` handling `VIDEO_CONFIG` reconfigure and `VIDEO_FLAG_DISCONTINUITY` → rate-limited (500 ms cooldown) `REQUEST_KEYFRAME` + delta skip until next IDR, plus `compute_target_window_logical_size` and `format_mirror_window_title` + unit tests.
+  - `src/mirror/child.rs` (`#[cfg(feature = "native-video")]`): Isolated `--mirror-session` child process (`main.rs` intercepts `--mirror-session` before Tauri/GTK init), routing `tracing` strictly to `stderr`, reading `MirrorLaunchConfig` from `stdin` (zero CLI token leakage), wiring `SbspClient` + `FfmpegVideoDecoder` + `StreamDecodeController` → `LatestFrameSlot`, and running `run_interactive_mirror_window` on the child main thread.
+  - `src/mirror/mod.rs` & `src/lib.rs`: Parent `MirrorSessionManager` (`start_mirror_session`, `stop_mirror_session`, `send_global_action`, `send_clipboard`, `send_text`, `request_keyframe`, `set_screen_off`, guaranteed `DELETE /api/v1/stream/sessions/{sessionId}` cleanup on close/exit, Tauri event bridge emitting `synkro://mirror-telemetry`, `synkro://mirror-state`, `synkro://mirror-clipboard`), plus `remove_local_device_profile` Tauri command & unit test.
 
 ---
 
@@ -85,12 +101,12 @@
 
 ## 4. Honest Local Verification & CI History
 
-### Local Checks (Checkpoint 3)
+### Local Checks (Milestone 2 — Checkpoint 2: C-08 & C-09)
 | Check | Command | Exit Code | Outcome |
 | :--- | :--- | :---: | :--- |
-| **Rust static crate, feature-gate & SBSP fixture audit** | Python Rust-aware lexer audit across all 19 `.rs` files + `Cargo.toml` + `shared/fixtures/sbsp/{video_config,video_frame_idr}.bin` | `0` | **PASS** — 0 issues; `ffmpeg-next`/`wgpu`/`winit` strictly isolated to `native-video` files; golden SBSP Annex-B offsets verified. |
-| **Node v26 native TS QR URI tests** | `node --input-type=module` executing `src/features/devices/pairingUri.ts` assertions | `0` | **PASS** — Valid/encoded URIs accepted; invalid scheme/SPKI/code/port rejected. |
-| **Local `cargo` / `pnpm` / `npm install`** | Host lacks `cargo`/`rustc`/`pnpm` and sandbox is offline (`ENOTFOUND registry.npmjs.org`) | `127`/`1` | **BLOCKED LOCALLY** — Verified via GitHub Actions `Desktop Client CI` (Linux + Windows). |
+| **Rust static lexer, delimiter, crate & feature-gate audit** | Python Rust-aware lexer audit across all 29 `.rs` files + `Cargo.toml` (`ffmpeg-next = "6.1"`, `default-features = false`, `["codec", "software-scaling"]`) | `0` | **PASS** — 0 syntax/delimiter/import/Postel issues; `ffmpeg_next`/`wgpu`/`winit` strictly isolated to `native-video`-gated files/functions. |
+| **Node v26 native TS & relative import audit** | `node` loading `src/contracts/v1.ts` & `src/features/devices/pairingUri.ts` + Python import/unused-import audit across all 24 `.ts`/`.tsx` files | `0` | **PASS** — All relative imports resolved; 0 unused imports across all edited/new TS/TSX files. |
+| **Local `cargo` / `pnpm` / `npm install`** | Host lacks `cargo`/`rustc`/`pnpm` and sandbox is offline (`ENOTFOUND registry.npmjs.org`) | `127`/`1` | **BLOCKED LOCALLY** — Ready for GitHub Actions `Desktop Client CI` (`frontend-check`, `rust-headless-tests`, and `tauri-desktop-check` with `--features custom-protocol,native-video` on `ubuntu-24.04` & `windows-latest`). |
 
 ### GitHub Actions CI Log
 - **Checkpoint 2 Run 1:** Rust core library compiled cleanly on Linux + Windows; fixed `tsconfig.json` `TS6306`/`TS6310`, `net/tls.rs` private `DigitallySignedStruct::new`, and 3 compiler warnings (`ring` deprecation wrapper, unused `heartbeat_ms` initial assignment, top-level Tauri commands).

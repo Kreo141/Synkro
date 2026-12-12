@@ -6,6 +6,7 @@
 //!   enable deterministic headless CI testing on Linux and Windows without GPU drivers.
 //! - Real `wgpu` + `winit` renderer/window live under `#[cfg(feature = "native-video")]`.
 
+pub mod keymap;
 #[cfg(feature = "native-video")]
 pub mod renderer;
 #[cfg(feature = "native-video")]

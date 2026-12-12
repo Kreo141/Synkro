@@ -12,6 +12,7 @@ export interface DeviceSwitcherProps {
   onDisconnect: (deviceId: string) => void;
   onRefreshSnapshot: (deviceId: string) => void;
   onRevoke: (deviceId: string) => void;
+  onRemoveLocalProfile: (deviceId: string) => void;
   onDismissAlert: (alertId: string) => void;
 }
 
@@ -26,6 +27,7 @@ export function DeviceSwitcher({
   onDisconnect,
   onRefreshSnapshot,
   onRevoke,
+  onRemoveLocalProfile,
   onDismissAlert,
 }: DeviceSwitcherProps) {
   const active =
@@ -132,6 +134,16 @@ export function DeviceSwitcher({
             className="w-full rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 disabled:opacity-50"
           >
             Self-Revoke & Unpair
+          </button>
+
+          <button
+            type="button"
+            disabled={activeBusy}
+            onClick={() => onRemoveLocalProfile(active.device_id)}
+            title="Remove this profile and local keychain credentials without contacting the Android server (useful for stale pre-reinstall duplicates)."
+            className="w-full rounded-md border border-synkro-border bg-synkro-surface/60 px-2.5 py-1.5 text-[11px] font-medium text-slate-400 hover:border-slate-500 hover:text-slate-200 disabled:opacity-50"
+          >
+            Remove Local Profile
           </button>
         </div>
       )}

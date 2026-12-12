@@ -80,19 +80,20 @@ jobs:
         run: pnpm run build
 
   tauri-desktop-check:
-    name: Full Tauri v2 Desktop Shell Compilation Check (${{ matrix.os }})
+    name: Full Tauri v2 Desktop Shell + Native Video Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     needs: [rust-headless-tests, frontend-check]
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        # Pin Linux to ubuntu-24.04 (FFmpeg 6.1 / glibc 2.39) for ABI parity with Ubuntu 24.04 LTS & Linux Mint 22.x.
+        os: [ubuntu-24.04, windows-latest]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux Tauri v2 system dependencies
+      - name: Install Linux Tauri v2 & LGPL FFmpeg 6.1 development dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -102,7 +103,33 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev \
             libssl-dev \
-            pkg-config
+            pkg-config \
+            clang \
+            libclang-dev \
+            libavcodec-dev \
+            libavutil-dev \
+            libswscale-dev \
+            libavformat-dev \
+            libavdevice-dev \
+            libavfilter-dev
+
+      - name: Download LGPL-2.1 FFmpeg 6.1 shared dev libs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n6.1-latest-win64-lgpl-shared-6.1.zip"
+          $zip = "$env:RUNNER_TEMP\ffmpeg-lgpl.zip"
+          $dest = "$env:RUNNER_TEMP\ffmpeg-lgpl"
+          Invoke-WebRequest -Uri $url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $root = (Get-ChildItem -Path $dest -Directory | Select-Object -First 1).FullName
+          if (-not (Test-Path "$root\include\libavcodec\avcodec.h")) {
+            throw "FFmpeg headers missing under $root"
+          }
+          echo "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
+          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") {
+            echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          }
 
       - name: Set up pnpm
         uses: pnpm/action-setup@v4
@@ -128,8 +155,21 @@ jobs:
         with:
           workspaces: client/desktop/src-tauri
 
-      - name: Build standalone Tauri v2 Desktop binary (embedded frontend)
-        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml --features custom-protocol
+      - name: Build standalone Tauri v2 Desktop binary (embedded frontend + native video)
+        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml --features custom-protocol,native-video
+
+      - name: Stage Windows release bundle (exe + LGPL-2.1 FFmpeg DLLs)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bundle = "$env:RUNNER_TEMP\synkro-desktop-windows"
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          Copy-Item "client/desktop/src-tauri/target/release/synkro-desktop.exe" -Destination $bundle
+          Copy-Item "$env:FFMPEG_DIR\bin\avcodec-*.dll","$env:FFMPEG_DIR\bin\avutil-*.dll","$env:FFMPEG_DIR\bin\swscale-*.dll" -Destination $bundle -ErrorAction SilentlyContinue
+          if (Test-Path "$env:FFMPEG_DIR\LICENSE.txt") {
+            Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" -Destination "$bundle\FFMPEG_LGPL_LICENSE.txt"
+          }
+          Get-ChildItem $bundle
 
       - name: Upload Linux Desktop binary artifact
         if: runner.os == 'Linux'
@@ -145,6 +185,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: synkro-desktop-windows
-          path: client/desktop/src-tauri/target/release/synkro-desktop.exe
+          path: ${{ runner.temp }}\synkro-desktop-windows
           retention-days: 14
           if-no-files-found: error

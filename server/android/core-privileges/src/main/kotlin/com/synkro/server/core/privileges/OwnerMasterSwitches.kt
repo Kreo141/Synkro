@@ -17,6 +17,7 @@ import javax.inject.Singleton
 data class OwnerSwitchesSnapshot(
     val screenStream: Boolean = true,
     val screenInput: Boolean = true,
+    val clipboardSync: Boolean = true,
     val notifications: Boolean = true,
     val smsRead: Boolean = true,
     val smsSend: Boolean = true,
@@ -74,6 +75,7 @@ class SharedPrefsOwnerMasterSwitchesStore @Inject constructor(
     private fun readFromPrefs(): OwnerSwitchesSnapshot = OwnerSwitchesSnapshot(
         screenStream = prefs.getBoolean(KEY_SCREEN_STREAM, true),
         screenInput = prefs.getBoolean(KEY_SCREEN_INPUT, true),
+        clipboardSync = prefs.getBoolean(KEY_CLIPBOARD_SYNC, true),
         notifications = prefs.getBoolean(KEY_NOTIFICATIONS, true),
         smsRead = prefs.getBoolean(KEY_SMS_READ, true),
         smsSend = prefs.getBoolean(KEY_SMS_SEND, true),
@@ -90,6 +92,7 @@ class SharedPrefsOwnerMasterSwitchesStore @Inject constructor(
         prefs.edit()
             .putBoolean(KEY_SCREEN_STREAM, snapshot.screenStream)
             .putBoolean(KEY_SCREEN_INPUT, snapshot.screenInput)
+            .putBoolean(KEY_CLIPBOARD_SYNC, snapshot.clipboardSync)
             .putBoolean(KEY_NOTIFICATIONS, snapshot.notifications)
             .putBoolean(KEY_SMS_READ, snapshot.smsRead)
             .putBoolean(KEY_SMS_SEND, snapshot.smsSend)
@@ -107,6 +110,7 @@ class SharedPrefsOwnerMasterSwitchesStore @Inject constructor(
         const val PREFS_NAME: String = "synkro_owner_master_switches"
         private const val KEY_SCREEN_STREAM = "screen_stream"
         private const val KEY_SCREEN_INPUT = "screen_input"
+        private const val KEY_CLIPBOARD_SYNC = "clipboard_sync"
         private const val KEY_NOTIFICATIONS = "notifications"
         private const val KEY_SMS_READ = "sms_read"
         private const val KEY_SMS_SEND = "sms_send"

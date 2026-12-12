@@ -77,7 +77,20 @@ function createMockTransport(overrides: Partial<DesktopTransport> = {}): Desktop
     connectDeviceEvents: async () => {},
     disconnectDeviceEvents: async () => {},
     revokeDevice: async () => {},
+    removeLocalDeviceProfile: async () => {},
+    startMirrorSession: async () => {
+      throw new Error("not mocked");
+    },
+    stopMirrorSession: async () => {},
+    sendMirrorGlobalAction: async () => {},
+    sendMirrorClipboard: async () => {},
+    sendMirrorText: async () => {},
+    requestMirrorKeyframe: async () => {},
+    setMirrorScreenOff: async () => {
+      throw new Error("not mocked");
+    },
     listenDeviceEvents: async () => () => {},
+    listenMirrorEvents: async () => () => {},
     ...overrides,
   };
 }
@@ -240,6 +253,26 @@ describe("Zustand devices store lifecycle & live WS events", () => {
     expect(classifyPairingError("server SPKI pin mismatch").code).toBe(
       "SPKI_MISMATCH",
     );
+  });
+
+  it("removes a stale local device profile without requiring server revocation", async () => {
+    let removedId: string | null = null;
+    const transport = createMockTransport({
+      removeLocalDeviceProfile: async (deviceId) => {
+        removedId = deviceId;
+      },
+    });
+    const store = createDevicesStore(() => transport);
+
+    await store.getState().loadProfiles();
+    expect(store.getState().profiles.length).toBe(1);
+    const id = store.getState().profiles[0]?.device_id;
+    expect(id).toBeTruthy();
+
+    await store.getState().removeLocalProfile(id!);
+    expect(removedId).toBe(id);
+    expect(store.getState().profiles.length).toBe(0);
+    expect(store.getState().selectedDeviceId).toBeNull();
   });
 });
 

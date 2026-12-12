@@ -1,6 +1,5 @@
 /**
- * Feature module: Screen Controls (Launch/configure native mirror window, codec/FPS/bitrate presets).
- * Scheduled for implementation in Tasks C-08 through C-10.
+ * Feature module: Native Screen Mirror Controls (Tasks C-08 & C-09).
  */
 import type {
   CreateStreamSessionRequest,
@@ -18,3 +17,13 @@ export interface ScreenControlState {
 }
 
 export const SCREEN_CONTROLS_FEATURE_ID = "screen-controls" as const;
+
+export { ScreenMirrorPanel, type ScreenMirrorPanelProps } from "./ScreenMirrorPanel.tsx";
+export {
+  SBSP_GLOBAL_ACTIONS,
+  createScreenMirrorStore,
+  useScreenMirrorStore,
+  type ReceivedClipboardItem,
+  type SbspGlobalActionId,
+  type ScreenMirrorStoreState,
+} from "./store.ts";

@@ -34,9 +34,9 @@ import com.synkro.server.core.server.stream.SbspStreamServer
 import com.synkro.server.core.server.stream.StreamBackendProvider
 import com.synkro.server.core.server.stream.StreamPolicyProvider
 import com.synkro.server.core.server.stream.StreamSessionManager
-import com.synkro.server.core.server.stream.UnimplementedStreamBackendProvider
 import com.synkro.server.core.server.tls.TlsCertificateProvider
 import com.synkro.server.core.server.ws.WsSessionRegistry
+import com.synkro.server.feature.screen.shizuku.ShizukuScrcpyStreamBackendProvider
 import com.synkro.server.data.db.AuditLogDao
 import com.synkro.server.data.db.PairedClientDao
 import com.synkro.server.data.db.RefreshTokenFamilyDao
@@ -261,7 +261,17 @@ object ServerProvidesModule {
 
     @Provides
     @Singleton
-    fun provideStreamBackendProvider(): StreamBackendProvider = UnimplementedStreamBackendProvider()
+    fun provideStreamBackendProvider(
+        @ApplicationContext context: Context,
+        shizukuStateManager: ShizukuStateManager,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        deviceStatusProvider: DeviceStatusProvider,
+    ): StreamBackendProvider = ShizukuScrcpyStreamBackendProvider(
+        context = context,
+        shizukuStateManager = shizukuStateManager,
+        ownerSwitchesStore = ownerSwitchesStore,
+        deviceStatusProvider = deviceStatusProvider,
+    )
 
     @Provides
     @Singleton

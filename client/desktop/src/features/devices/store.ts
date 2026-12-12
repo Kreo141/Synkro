@@ -138,6 +138,7 @@ export interface DevicesStoreState {
   disconnectDevice: (deviceId: string) => Promise<void>;
   refreshDeviceSnapshot: (deviceId: string) => Promise<void>;
   revokeDevice: (deviceId: string) => Promise<void>;
+  removeLocalProfile: (deviceId: string) => Promise<void>;
   handleDeviceEvent: (envelope: DeviceEventEnvelope) => void;
   dismissAlert: (deviceId: string, alertId: string) => void;
 }
@@ -338,6 +339,38 @@ export function createDevicesStore(
       }));
       try {
         await resolveTransport().revokeDevice(deviceId);
+        set((state) => {
+          const remaining = state.profiles.filter(
+            (p) => p.device_id !== deviceId,
+          );
+          const nextSelected =
+            state.selectedDeviceId === deviceId
+              ? (remaining[0]?.device_id ?? null)
+              : state.selectedDeviceId;
+          const nextAlerts = { ...state.deviceAlerts };
+          delete nextAlerts[deviceId];
+          const nextAuth = { ...state.authStates };
+          delete nextAuth[deviceId];
+          return {
+            profiles: remaining,
+            selectedDeviceId: nextSelected,
+            deviceAlerts: nextAlerts,
+            authStates: nextAuth,
+          };
+        });
+      } finally {
+        set((state) => ({
+          busyDeviceIds: { ...state.busyDeviceIds, [deviceId]: false },
+        }));
+      }
+    },
+
+    removeLocalProfile: async (deviceId) => {
+      set((state) => ({
+        busyDeviceIds: { ...state.busyDeviceIds, [deviceId]: true },
+      }));
+      try {
+        await resolveTransport().removeLocalDeviceProfile(deviceId);
         set((state) => {
           const remaining = state.profiles.filter(
             (p) => p.device_id !== deviceId,

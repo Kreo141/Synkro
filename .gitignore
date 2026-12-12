@@ -8,6 +8,7 @@ server/android/.gradle/
 server/android/.idea/
 server/android/local.properties
 server/android/**/build/
+server/android/feature-screen/src/main/assets/scrcpy-server.jar
 *.apk
 *.aab
 *.keystore

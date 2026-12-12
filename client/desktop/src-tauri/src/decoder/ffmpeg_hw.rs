@@ -10,8 +10,8 @@ use std::ptr;
 use std::time::Instant;
 
 use ffmpeg_next as ffmpeg;
-use ffmpeg_next::format::Pixel;
 use ffmpeg_next::software::scaling::{Context as ScalerContext, Flags as ScalerFlags};
+use ffmpeg_next::util::format::Pixel;
 use ffmpeg_next::util::frame::video::Video as VideoFrame;
 use tracing::{info, warn};
 
@@ -119,7 +119,7 @@ impl FfmpegVideoDecoder {
     ) -> Result<DecodedNv12Frame, DecoderError> {
         // If frame resides on a hardware surface (VAAPI / D3D11VA), transfer to system memory first.
         let mut sw_frame = VideoFrame::empty();
-        let cpu_frame: &VideoFrame = if is_hw_pixel_format(decoded.format()) {
+        let cpu_frame: &VideoFrame = if is_hw_frame(decoded) {
             let ret = unsafe {
                 ffmpeg::ffi::av_hwframe_transfer_data(
                     sw_frame.as_mut_ptr(),
@@ -182,8 +182,26 @@ impl FfmpegVideoDecoder {
         let y_bytes = (stride_y as usize) * (height as usize);
         let uv_bytes = (stride_uv as usize) * ((height / 2) as usize);
 
-        let y_plane = nv12_frame.data(0)[..y_bytes].to_vec();
-        let uv_plane = nv12_frame.data(1)[..uv_bytes].to_vec();
+        let y_plane = nv12_frame
+            .data(0)
+            .get(..y_bytes)
+            .ok_or_else(|| {
+                DecoderError::InvalidFrame(format!(
+                    "NV12 Y plane buffer shorter than expected ({} < {y_bytes})",
+                    nv12_frame.data(0).len()
+                ))
+            })?
+            .to_vec();
+        let uv_plane = nv12_frame
+            .data(1)
+            .get(..uv_bytes)
+            .ok_or_else(|| {
+                DecoderError::InvalidFrame(format!(
+                    "NV12 UV plane buffer shorter than expected ({} < {uv_bytes})",
+                    nv12_frame.data(1).len()
+                ))
+            })?
+            .to_vec();
 
         let frame = DecodedNv12Frame {
             y_plane,
@@ -247,7 +265,7 @@ impl VideoDecoder for FfmpegVideoDecoder {
                 self.stats.record_frame(elapsed_us);
                 Ok(Some(nv12))
             }
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::error::EAGAIN => Ok(None),
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => Ok(None),
             Err(e) => Err(DecoderError::DecodeFailed(format!("receive_frame failed: {e}"))),
         }
     }
@@ -280,6 +298,8 @@ fn create_hw_device(
     }
 }
 
-fn is_hw_pixel_format(format: Pixel) -> bool {
-    matches!(format, Pixel::VAAPI | Pixel::D3D11)
+fn is_hw_frame(frame: &VideoFrame) -> bool {
+    let raw_fmt = unsafe { (*frame.as_ptr()).format };
+    raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_VAAPI as i32
+        || raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_D3D11 as i32
 }
