@@ -56,8 +56,8 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 # Native low-latency video pipeline (feature-gated for Task C-06+)
-# LICENSING: Dynamically links ONLY LGPL-2.1 libavcodec, libavutil, libswscale (FFmpeg 6.1).
-ffmpeg-next = { version = "6.1", default-features = false, features = ["codec", "software-scaling"], optional = true }
+# LICENSING: Dynamically links LGPL-2.1 FFmpeg shared libraries ONLY (auto-detects FFmpeg 6.1 on Ubuntu 24.04 & 7.1 on Windows).
+ffmpeg-next = { version = "7.1", optional = true }
 wgpu = { version = "24", optional = true }
 winit = { version = "0.30", optional = true }
 
