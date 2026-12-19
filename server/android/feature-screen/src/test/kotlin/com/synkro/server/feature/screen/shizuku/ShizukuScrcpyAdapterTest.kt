@@ -127,23 +127,24 @@ class ShizukuScrcpyAdapterTest {
             lastArgs.add(scrcpyArgs.toList())
             running = true
 
+            val loopback = ScrcpyBridgeController.ipv4LoopbackAddress()
             if (injectRoguePeerFirst && gen == 1) {
                 // Connect an unauthorized loopback client with a wrong nonce; adapter must reject it.
                 runCatching {
-                    Socket("127.0.0.1", videoBridgePort).use { rogue ->
+                    Socket(loopback, videoBridgePort).use { rogue ->
                         rogue.outputStream.write(ByteArray(16) { 0x55 })
                         rogue.outputStream.flush()
                     }
                 }
             }
 
-            val vSock = Socket("127.0.0.1", videoBridgePort).apply {
+            val vSock = Socket(loopback, videoBridgePort).apply {
                 tcpNoDelay = true
                 outputStream.write(videoNonce)
                 outputStream.write(buildInitialVideoPayload(width = 720, height = 1600))
                 outputStream.flush()
             }
-            val cSock = Socket("127.0.0.1", controlBridgePort).apply {
+            val cSock = Socket(loopback, controlBridgePort).apply {
                 tcpNoDelay = true
                 outputStream.write(controlNonce)
                 outputStream.flush()

@@ -33,7 +33,6 @@ import kotlinx.coroutines.withContext
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
-import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
@@ -314,7 +313,7 @@ class ShizukuScrcpyAdapter(
         handle: ScrcpyUserServiceHandle,
         frameSink: StreamFrameSink,
     ) = coroutineScope {
-        val loopback = InetAddress.getLoopbackAddress()
+        val loopback = ScrcpyBridgeController.ipv4LoopbackAddress()
         val videoServer = ServerSocket(0, 4, loopback).apply { soTimeout = bridgeAcceptTimeoutMs }
         val controlServer = ServerSocket(0, 4, loopback).apply { soTimeout = bridgeAcceptTimeoutMs }
         activeVideoServer = videoServer

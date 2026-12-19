@@ -13,6 +13,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.net.InetAddress
 import java.net.Socket
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -117,8 +118,9 @@ class ScrcpyBridgeController(
                 throw ex
             }
 
+            val loopback = ipv4LoopbackAddress()
             val vTcp = try {
-                Socket(LOOPBACK_HOST, videoBridgePort).apply {
+                Socket(loopback, videoBridgePort).apply {
                     tcpNoDelay = true
                     outputStream.write(videoNonce)
                     outputStream.flush()
@@ -130,7 +132,7 @@ class ScrcpyBridgeController(
             }
 
             val cTcp = try {
-                Socket(LOOPBACK_HOST, controlBridgePort).apply {
+                Socket(loopback, controlBridgePort).apply {
                     tcpNoDelay = true
                     outputStream.write(controlNonce)
                     outputStream.flush()
@@ -442,7 +444,6 @@ class ScrcpyBridgeController(
         private val JAR_WRITE_LOCK = Any()
         private const val TAG: String = "SynkroScrcpyBridge"
         private const val PROC_LOG_TAG: String = "SynkroScrcpyProc"
-        private const val LOOPBACK_HOST: String = "127.0.0.1"
         const val DEFAULT_TMP_JAR_PATH: String =
             "/data/local/tmp/synkro_scrcpy_server_${ScrcpyAssetVerifier.SCRCPY_VERSION}.jar"
         private const val NONCE_BYTES: Int = ScrcpyBridgeProtocol.NONCE_BYTES
@@ -451,6 +452,12 @@ class ScrcpyBridgeController(
         private const val LOCAL_SOCKET_RETRY_INTERVAL_MS: Long = 25L
         private const val CONTROL_UPLINK_JOIN_MS: Long = 150L
         private const val PROCESS_EXIT_WAIT_MS: Long = 250L
+
+        /**
+         * Explicit IPv4 loopback (`127.0.0.1`) with zero DNS lookup. Avoids Android `libcore`'s
+         * `InetAddress.getLoopbackAddress()` returning IPv6 `::1` while the bridge connects to IPv4.
+         */
+        fun ipv4LoopbackAddress(): InetAddress = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
         private fun defaultProcessLauncher(jarFile: File, scrcpyArgs: Array<String>): Process {
             val cmd = buildList {

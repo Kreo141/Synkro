@@ -26,8 +26,9 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
-import java.net.InetAddress
+import java.net.Inet4Address
 import java.net.ServerSocket
+import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -307,6 +308,28 @@ class ShizukuRemoteProcessBridgeTest {
     }
 
     @Test
+    fun ipv4LoopbackAddress_bindsAndConnectsExplicitIpv4Loopback() {
+        val loopback = ScrcpyBridgeController.ipv4LoopbackAddress()
+        assertTrue("Expected Inet4Address, got ${loopback.javaClass.name}", loopback is Inet4Address)
+        assertEquals("127.0.0.1", loopback.hostAddress)
+        assertTrue(loopback.isLoopbackAddress)
+
+        ServerSocket(0, 2, loopback).use { srv ->
+            assertTrue(srv.inetAddress is Inet4Address)
+            assertEquals("127.0.0.1", srv.inetAddress.hostAddress)
+            val accepted = CountDownLatch(1)
+            Thread {
+                srv.accept().use { accepted.countDown() }
+            }.apply { isDaemon = true; start() }
+            Socket(loopback, srv.localPort).use { client ->
+                assertTrue(client.inetAddress is Inet4Address)
+                assertEquals("127.0.0.1", client.inetAddress.hostAddress)
+                assertTrue(accepted.await(2, TimeUnit.SECONDS))
+            }
+        }
+    }
+
+    @Test
     fun scrcpyBridgeController_verifiesSha256Atomically_reusesCache_andRejectsTampering() {
         val tempDir = File(System.getProperty("java.io.tmpdir"), "synkro-jar-test-${System.nanoTime()}")
         tempDir.mkdirs()
@@ -387,8 +410,9 @@ class ShizukuRemoteProcessBridgeTest {
         val handle = connector.bind()
         try {
             // Generation 1
-            ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { vSrv ->
-                ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { cSrv ->
+            val loopback = ScrcpyBridgeController.ipv4LoopbackAddress()
+            ServerSocket(0, 2, loopback).use { vSrv ->
+                ServerSocket(0, 2, loopback).use { cSrv ->
                     val vNonce = ByteArray(16) { (it + 3).toByte() }
                     val cNonce = ByteArray(16) { (it + 21).toByte() }
                     val acceptedNonces = Array(2) { ByteArray(16) }
@@ -448,8 +472,8 @@ class ShizukuRemoteProcessBridgeTest {
             }
 
             // Generation 2 on the SAME bridge process (dynamic PATCH reconfigure)
-            ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { vSrv ->
-                ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { cSrv ->
+            ServerSocket(0, 2, loopback).use { vSrv ->
+                ServerSocket(0, 2, loopback).use { cSrv ->
                     val vNonce = ByteArray(16) { (it + 40).toByte() }
                     val cNonce = ByteArray(16) { (it + 60).toByte() }
                     val acceptLatch = CountDownLatch(2)
@@ -531,8 +555,9 @@ class ShizukuRemoteProcessBridgeTest {
 
         val handle = connector.bind()
         try {
-            ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { vSrv ->
-                ServerSocket(0, 2, InetAddress.getLoopbackAddress()).use { cSrv ->
+            val loopback = ScrcpyBridgeController.ipv4LoopbackAddress()
+            ServerSocket(0, 2, loopback).use { vSrv ->
+                ServerSocket(0, 2, loopback).use { cSrv ->
                     val vNonce = ByteArray(16) { 1 }
                     val cNonce = ByteArray(16) { 2 }
                     val acceptLatch = CountDownLatch(2)
