@@ -57,7 +57,10 @@ class ShizukuScrcpyStreamBackendProvider(
 
         return ShizukuScrcpyAdapter(
             jarLoader = ScrcpyJarLoader { ScrcpyAssetVerifier.loadFromAssets(context) },
-            userServiceConnector = AndroidShizukuUserServiceConnector(context),
+            userServiceConnector = FallbackScrcpyUserServiceConnector(
+                primary = ShizukuRemoteProcessConnector.forAndroid(context),
+                fallback = AndroidShizukuUserServiceConnector(context),
+            ),
             shizukuStateManager = shizukuStateManager,
             displayMetricsProvider = DeviceStatusDisplayMetricsProvider(deviceStatusProvider),
             clipboardSyncEnabled = { ownerSwitchesStore.current().clipboardSync },
