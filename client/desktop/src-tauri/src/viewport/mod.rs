@@ -12,7 +12,10 @@ pub mod renderer;
 #[cfg(feature = "native-video")]
 pub mod window;
 
-/// Embedded BT.709 limited-range NV12 -> RGB WGSL shader source.
+use crate::decoder::{VideoColorRange, VideoColorSpace};
+
+/// Embedded color-aware NV12 -> RGB WGSL shader source (BT.709/BT.601, limited/full, sRGB guard,
+/// and 4-tap supersampled downscale filtering).
 pub const NV12_BT709_WGSL: &str = include_str!("shader.wgsl");
 
 /// Computed aspect-ratio-preserving letterbox/pillarbox destination rectangle in window pixels
@@ -39,6 +42,59 @@ impl LetterboxRect {
         out[4..8].copy_from_slice(&self.scale_y.to_ne_bytes());
         out[8..12].copy_from_slice(&self.offset_x.to_ne_bytes());
         out[12..16].copy_from_slice(&self.offset_y.to_ne_bytes());
+        out
+    }
+}
+
+/// Full 48-byte (`3 × vec4<f32>`) GPU uniform payload matching `ViewportUniforms` in `shader.wgsl`.
+///
+/// Layout (WGSL uniform address space):
+/// - `0..16`: `[scale_x, scale_y, offset_x, offset_y]`
+/// - `16..32`: `[src_width, src_height, dst_width, dst_height]`
+/// - `32..48`: `[color_space (0=BT.709, 1=BT.601), color_range (0=Limited, 1=Full), surface_is_srgb (0|1), 0.0]`
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportRenderUniforms {
+    pub letterbox: LetterboxRect,
+    pub src_width: u32,
+    pub src_height: u32,
+    pub color_space: VideoColorSpace,
+    pub color_range: VideoColorRange,
+    pub surface_is_srgb: bool,
+}
+
+impl ViewportRenderUniforms {
+    pub const BYTE_SIZE: usize = 48;
+
+    #[must_use]
+    pub fn to_uniform_bytes(&self) -> [u8; Self::BYTE_SIZE] {
+        let color_space = match self.color_space {
+            VideoColorSpace::Bt709 => 0.0f32,
+            VideoColorSpace::Bt601 => 1.0f32,
+        };
+        let color_range = match self.color_range {
+            VideoColorRange::Limited => 0.0f32,
+            VideoColorRange::Full => 1.0f32,
+        };
+        let surface_is_srgb = if self.surface_is_srgb { 1.0f32 } else { 0.0f32 };
+        let values: [f32; 12] = [
+            self.letterbox.scale_x,
+            self.letterbox.scale_y,
+            self.letterbox.offset_x,
+            self.letterbox.offset_y,
+            self.src_width.max(1) as f32,
+            self.src_height.max(1) as f32,
+            self.letterbox.width.max(1.0),
+            self.letterbox.height.max(1.0),
+            color_space,
+            color_range,
+            surface_is_srgb,
+            0.0,
+        ];
+        let mut out = [0u8; Self::BYTE_SIZE];
+        for (idx, val) in values.iter().enumerate() {
+            let start = idx * 4;
+            out[start..start + 4].copy_from_slice(&val.to_ne_bytes());
+        }
         out
     }
 }
@@ -240,5 +296,37 @@ mod tests {
         assert!(NV12_BT709_WGSL.contains("uv_tex"));
         assert!(NV12_BT709_WGSL.contains("1.5748"));
         assert!(NV12_BT709_WGSL.contains("1.8556"));
+        assert!(NV12_BT709_WGSL.contains("1.402"));
+        assert!(NV12_BT709_WGSL.contains("srgb_to_linear_channel"));
+    }
+
+    #[test]
+    fn packs_48_byte_viewport_render_uniforms_for_color_space_range_and_srgb() {
+        let vt = ViewportTransform::new(848, 1920, 0);
+        let rect = vt.compute_letterbox(380, 860);
+        let uniforms = ViewportRenderUniforms {
+            letterbox: rect,
+            src_width: 848,
+            src_height: 1920,
+            color_space: VideoColorSpace::Bt601,
+            color_range: VideoColorRange::Full,
+            surface_is_srgb: true,
+        };
+        let bytes = uniforms.to_uniform_bytes();
+        assert_eq!(bytes.len(), 48);
+
+        let read_f32 = |offset: usize| -> f32 {
+            f32::from_ne_bytes(bytes[offset..offset + 4].try_into().unwrap())
+        };
+        assert!((read_f32(0) - rect.scale_x).abs() < 1e-6);
+        assert!((read_f32(4) - rect.scale_y).abs() < 1e-6);
+        assert_eq!(read_f32(16), 848.0);
+        assert_eq!(read_f32(20), 1920.0);
+        assert!((read_f32(24) - rect.width).abs() < 1e-4);
+        assert!((read_f32(28) - rect.height).abs() < 1e-4);
+        assert_eq!(read_f32(32), 1.0); // BT.601
+        assert_eq!(read_f32(36), 1.0); // Full range
+        assert_eq!(read_f32(40), 1.0); // sRGB surface EOTF enabled
+        assert_eq!(read_f32(44), 0.0);
     }
 }

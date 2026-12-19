@@ -17,8 +17,9 @@ use tracing::{info, warn};
 
 use crate::contracts::StreamCodec;
 use crate::decoder::{
-    init_with_fallback, select_hw_probe_order, DecodedNv12Frame, DecoderBackend, DecoderConfig,
-    DecoderError, DecoderStats, VideoDecoder,
+    init_with_fallback, select_hw_probe_order, AnnexBNalParser, DecodedNv12Frame, DecoderBackend,
+    DecoderConfig, DecoderError, DecoderStats, NalUnitKind, VideoColorRange, VideoColorSpace,
+    VideoDecoder,
 };
 
 /// Real `libavcodec` decoder supporting VA-API (Linux), D3D11VA (Windows), and CPU fallback.
@@ -29,6 +30,9 @@ pub struct FfmpegVideoDecoder {
     hw_device_ctx: *mut ffmpeg::ffi::AVBufferRef,
     stats: DecoderStats,
     extradata: Vec<u8>,
+    configured_dims: Option<(u32, u32)>,
+    pending_extradata_prepend: bool,
+    last_logged_color: Option<(VideoColorSpace, VideoColorRange)>,
 }
 
 // SAFETY: `FfmpegVideoDecoder` is owned exclusively by a single dedicated decode thread.
@@ -73,6 +77,9 @@ impl FfmpegVideoDecoder {
             hw_device_ctx,
             stats: DecoderStats::new(active_backend, fallback_reason),
             extradata: Vec::new(),
+            configured_dims: None,
+            pending_extradata_prepend: false,
+            last_logged_color: None,
         };
         instance.open_codec_context()?;
         Ok(instance)
@@ -96,9 +103,16 @@ impl FfmpegVideoDecoder {
         unsafe {
             let raw = ctx.as_mut_ptr();
             (*raw).flags |= ffmpeg::ffi::AV_CODEC_FLAG_LOW_DELAY as i32;
-            (*raw).thread_count = self.config.thread_count as i32;
             if !self.hw_device_ctx.is_null() {
+                // Hardware decoders (VA-API / D3D11VA) must run single-threaded to avoid
+                // multi-frame surface buffering delay inside FFmpeg's frame-threading wrapper.
+                (*raw).thread_count = 1;
                 (*raw).hw_device_ctx = ffmpeg::ffi::av_buffer_ref(self.hw_device_ctx);
+            } else {
+                // Software CPU fallback: allow slice-level threading ONLY (zero extra frame delay),
+                // explicitly excluding FF_THREAD_FRAME which buffers multiple frames of latency.
+                (*raw).thread_type = ffmpeg::ffi::FF_THREAD_SLICE as i32;
+                (*raw).thread_count = self.config.thread_count.max(1) as i32;
             }
         }
 
@@ -117,6 +131,21 @@ impl FfmpegVideoDecoder {
         pts_us: u64,
         decode_time_us: u64,
     ) -> Result<DecodedNv12Frame, DecoderError> {
+        // Read color metadata from the decoded AVFrame BEFORE av_hwframe_transfer_data,
+        // because hardware-to-SW transfer does not always propagate colorspace/color_range.
+        let (color_space, color_range) =
+            extract_color_metadata(decoded, decoded.width(), decoded.height());
+        if self.last_logged_color != Some((color_space, color_range)) {
+            self.last_logged_color = Some((color_space, color_range));
+            info!(
+                ?color_space,
+                ?color_range,
+                width = decoded.width(),
+                height = decoded.height(),
+                "detected decoded video color metadata"
+            );
+        }
+
         // If frame resides on a hardware surface (VAAPI / D3D11VA), transfer to system memory first.
         let mut sw_frame = VideoFrame::empty();
         let cpu_frame: &VideoFrame = if is_hw_frame(decoded) {
@@ -213,6 +242,8 @@ impl FfmpegVideoDecoder {
             pts_us,
             decode_time_us,
             backend: self.stats.active_backend,
+            color_space,
+            color_range,
         };
         frame.validate()?;
         Ok(frame)
@@ -228,15 +259,23 @@ impl VideoDecoder for FfmpegVideoDecoder {
         self.stats.clone()
     }
 
-    fn configure(&mut self, _width: u32, _height: u32, extradata: &[u8]) -> Result<(), DecoderError> {
-        self.extradata = extradata.to_vec();
-        self.open_codec_context()?;
-        if !self.extradata.is_empty() {
-            let pkt = ffmpeg::Packet::copy(&self.extradata);
-            if let Some(dec) = self.decoder.as_mut() {
-                let _ = dec.send_packet(&pkt);
-            }
+    fn configure(&mut self, width: u32, height: u32, extradata: &[u8]) -> Result<(), DecoderError> {
+        let unchanged = self.decoder.is_some()
+            && self.configured_dims == Some((width, height))
+            && self.extradata == extradata;
+        if unchanged {
+            // Avoid tearing down and recreating the VA-API / D3D11VA context when dimensions
+            // and SPS/PPS extradata have not changed.
+            self.pending_extradata_prepend = !self.extradata.is_empty();
+            return Ok(());
         }
+
+        self.extradata = extradata.to_vec();
+        self.configured_dims = Some((width, height));
+        self.open_codec_context()?;
+        // Prepend cached SPS/PPS onto the next access unit so VA-API/D3D11VA receives
+        // parameter sets + IDR atomically in one packet instead of a bare config packet.
+        self.pending_extradata_prepend = !self.extradata.is_empty();
         Ok(())
     }
 
@@ -246,27 +285,101 @@ impl VideoDecoder for FfmpegVideoDecoder {
         pts_us: u64,
     ) -> Result<Option<DecodedNv12Frame>, DecoderError> {
         let start = Instant::now();
-        let mut pkt = ffmpeg::Packet::copy(access_unit);
+
+        let mut pkt = if self.pending_extradata_prepend && !self.extradata.is_empty() {
+            self.pending_extradata_prepend = false;
+            let already_has_param_set = AnnexBNalParser::parse(access_unit, &self.config.codec)
+                .iter()
+                .any(|u| matches!(u.kind, NalUnitKind::Sps | NalUnitKind::Vps));
+            if already_has_param_set {
+                ffmpeg::Packet::copy(access_unit)
+            } else {
+                let mut combined = Vec::with_capacity(self.extradata.len() + access_unit.len());
+                combined.extend_from_slice(&self.extradata);
+                combined.extend_from_slice(access_unit);
+                ffmpeg::Packet::copy(&combined)
+            }
+        } else {
+            ffmpeg::Packet::copy(access_unit)
+        };
         pkt.set_pts(Some(pts_us as i64));
 
-        let dec = self
-            .decoder
-            .as_mut()
-            .ok_or_else(|| DecoderError::DecodeFailed("decoder not initialized".into()))?;
+        let mut latest_decoded: Option<VideoFrame> = None;
 
-        dec.send_packet(&pkt)
-            .map_err(|e| DecoderError::DecodeFailed(format!("send_packet failed: {e}")))?;
-
-        let mut decoded = VideoFrame::empty();
-        match dec.receive_frame(&mut decoded) {
-            Ok(()) => {
-                let elapsed_us = start.elapsed().as_micros().max(1) as u64;
-                let nv12 = self.extract_nv12_frame(&decoded, pts_us, elapsed_us)?;
-                self.stats.record_frame(elapsed_us);
-                Ok(Some(nv12))
+        // Send packet; if FFmpeg returns EAGAIN (output queue full), drain queued frames first and retry.
+        let send_res = {
+            let dec = self
+                .decoder
+                .as_mut()
+                .ok_or_else(|| DecoderError::DecodeFailed("decoder not initialized".into()))?;
+            dec.send_packet(&pkt)
+        };
+        match send_res {
+            Ok(()) => {}
+            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                let dec = self
+                    .decoder
+                    .as_mut()
+                    .ok_or_else(|| DecoderError::DecodeFailed("decoder not initialized".into()))?;
+                loop {
+                    let mut frame = VideoFrame::empty();
+                    match dec.receive_frame(&mut frame) {
+                        Ok(()) => latest_decoded = Some(frame),
+                        Err(ffmpeg::Error::Other { errno })
+                            if errno == ffmpeg::util::error::EAGAIN =>
+                        {
+                            break;
+                        }
+                        Err(e) => {
+                            return Err(DecoderError::DecodeFailed(format!(
+                                "receive_frame during EAGAIN drain failed: {e}"
+                            )));
+                        }
+                    }
+                }
+                dec.send_packet(&pkt).map_err(|e| {
+                    DecoderError::DecodeFailed(format!("send_packet retry failed: {e}"))
+                })?;
             }
-            Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => Ok(None),
-            Err(e) => Err(DecoderError::DecodeFailed(format!("receive_frame failed: {e}"))),
+            Err(e) => {
+                return Err(DecoderError::DecodeFailed(format!(
+                    "send_packet failed: {e}"
+                )));
+            }
+        }
+
+        // Drain ALL available decoded frames so no frames stay buffered inside libavcodec,
+        // transferring (av_hwframe_transfer_data) only the newest frame to minimize latency.
+        {
+            let dec = self
+                .decoder
+                .as_mut()
+                .ok_or_else(|| DecoderError::DecodeFailed("decoder not initialized".into()))?;
+            loop {
+                let mut frame = VideoFrame::empty();
+                match dec.receive_frame(&mut frame) {
+                    Ok(()) => latest_decoded = Some(frame),
+                    Err(ffmpeg::Error::Other { errno }) if errno == ffmpeg::util::error::EAGAIN => {
+                        break;
+                    }
+                    Err(e) => {
+                        return Err(DecoderError::DecodeFailed(format!(
+                            "receive_frame failed: {e}"
+                        )));
+                    }
+                }
+            }
+        }
+
+        if let Some(decoded) = latest_decoded {
+            let out_pts = decoded.pts().map(|p| p.max(0) as u64).unwrap_or(pts_us);
+            let mut nv12 = self.extract_nv12_frame(&decoded, out_pts, 0)?;
+            let elapsed_us = start.elapsed().as_micros().max(1) as u64;
+            nv12.decode_time_us = elapsed_us;
+            self.stats.record_frame(elapsed_us);
+            Ok(Some(nv12))
+        } else {
+            Ok(None)
         }
     }
 
@@ -302,4 +415,44 @@ fn is_hw_frame(frame: &VideoFrame) -> bool {
     let raw_fmt = unsafe { (*frame.as_ptr()).format };
     raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_VAAPI as i32
         || raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_D3D11 as i32
+}
+
+fn extract_color_metadata(
+    frame: &VideoFrame,
+    width: u32,
+    height: u32,
+) -> (VideoColorSpace, VideoColorRange) {
+    const SPC_BT709: i32 = ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT709 as i32;
+    const SPC_FCC: i32 = ffmpeg::ffi::AVColorSpace::AVCOL_SPC_FCC as i32;
+    const SPC_BT470BG: i32 = ffmpeg::ffi::AVColorSpace::AVCOL_SPC_BT470BG as i32;
+    const SPC_SMPTE170M: i32 = ffmpeg::ffi::AVColorSpace::AVCOL_SPC_SMPTE170M as i32;
+    const SPC_SMPTE240M: i32 = ffmpeg::ffi::AVColorSpace::AVCOL_SPC_SMPTE240M as i32;
+    const RANGE_MPEG: i32 = ffmpeg::ffi::AVColorRange::AVCOL_RANGE_MPEG as i32;
+    const RANGE_JPEG: i32 = ffmpeg::ffi::AVColorRange::AVCOL_RANGE_JPEG as i32;
+
+    let (raw_space, raw_range) = unsafe {
+        let ptr = frame.as_ptr();
+        ((*ptr).colorspace as i32, (*ptr).color_range as i32)
+    };
+
+    let color_space = match raw_space {
+        SPC_BT709 => VideoColorSpace::Bt709,
+        SPC_FCC | SPC_BT470BG | SPC_SMPTE170M | SPC_SMPTE240M => VideoColorSpace::Bt601,
+        _ => {
+            if width.max(height) >= 1280 {
+                VideoColorSpace::Bt709
+            } else {
+                VideoColorSpace::Bt601
+            }
+        }
+    };
+
+    let color_range = match raw_range {
+        RANGE_JPEG => VideoColorRange::Full,
+        RANGE_MPEG => VideoColorRange::Limited,
+        // Android scrcpy-server explicitly encodes COLOR_RANGE_LIMITED (16..235)
+        _ => VideoColorRange::Limited,
+    };
+
+    (color_space, color_range)
 }

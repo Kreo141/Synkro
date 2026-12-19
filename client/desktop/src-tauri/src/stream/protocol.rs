@@ -592,11 +592,14 @@ impl SbspDownlinkFrame {
                         reason: format!("VIDEO_FRAME requires >= 8 bytes, got {}", payload.len()),
                     });
                 }
+                let pts_us = u64::from_be_bytes(payload[0..8].try_into().unwrap());
+                let mut encoded_bytes = payload;
+                encoded_bytes.drain(..8);
                 Ok(Self::VideoFrame(VideoFrame {
                     seq: header.seq,
                     flags: header.flags,
-                    pts_us: u64::from_be_bytes(payload[0..8].try_into().unwrap()),
-                    encoded_bytes: payload[8..].to_vec(),
+                    pts_us,
+                    encoded_bytes,
                 }))
             }
             msg_type::DISPLAY_STATE => {

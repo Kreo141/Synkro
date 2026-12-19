@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustls::pki_types::ServerName;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
 use tokio::time::{self, Instant};
@@ -137,6 +137,14 @@ impl SbspUplinkSender {
         self.send_frame(SbspUplinkFrame::RequestKeyframe).await
     }
 
+    /// Non-blocking keyframe request suitable for dedicated OS decode threads.
+    pub fn try_request_keyframe(&self) -> Result<(), SbspError> {
+        match self.tx.try_send(SbspUplinkFrame::RequestKeyframe) {
+            Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
+            Err(mpsc::error::TrySendError::Closed(_)) => Err(SbspError::ChannelClosed),
+        }
+    }
+
     /// Signals graceful teardown of reader and writer tasks.
     pub fn close(&self) {
         let _ = self.shutdown_tx.send(true);
@@ -229,7 +237,9 @@ impl SbspClient {
             "SBSP/1 TLS 1.3 handshake succeeded"
         );
 
-        let (mut read_half, mut write_half) = tokio::io::split(tls_stream);
+        let (read_half, mut write_half) = tokio::io::split(tls_stream);
+        // Buffer TLS reads to minimize BiLock contention with uplink writes and batch small headers.
+        let mut read_half = BufReader::with_capacity(64 * 1024, read_half);
         let (video_tx, video_rx) = video_packet_channel(VIDEO_QUEUE_CAPACITY);
         let (events_tx, events_rx) = mpsc::channel(64);
         let (uplink_tx, mut uplink_rx) = mpsc::channel::<SbspUplinkFrame>(64);
@@ -284,7 +294,7 @@ impl SbspClient {
             let _ = write_half.shutdown().await;
         });
 
-        // Reader task: downlink demux + bounded(2) drop-stale video queue + stall watchdog
+        // Reader task: downlink demux + bounded(8) drop-stale video queue + stall watchdog
         let reader_telemetry = Arc::clone(&telemetry);
         let reader_shutdown_trigger = shutdown_tx.clone();
         let stall_timeout = config.stall_timeout;
@@ -296,7 +306,8 @@ impl SbspClient {
                 tokio::select! {
                     res = reader_shutdown_rx.changed() => {
                         if res.is_err() || *reader_shutdown_rx.borrow() {
-                            let _ = events_tx.send(SbspStreamEvent::Closed).await;
+                            // Never block teardown on a full control-event channel before closing video_tx.
+                            let _ = events_tx.try_send(SbspStreamEvent::Closed);
                             break;
                         }
                     }

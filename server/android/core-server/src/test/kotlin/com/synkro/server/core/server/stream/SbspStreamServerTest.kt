@@ -347,6 +347,80 @@ class SbspStreamServerTest {
         }
     }
 
+    @Test
+    fun `congestion frame dropper fires requestKeyframe only once per episode across multiple drops and delta recovery`() = runBlocking {
+        assertEquals(8, SbspOutboundSink.DEFAULT_QUEUE_CAPACITY)
+        assertEquals(50L, SbspOutboundSink.DEFAULT_CONGESTION_DROP_TIMEOUT_MS)
+
+        val clock = MutableClock()
+        val bus = InMemorySynkroEventBus(clock = clock)
+        val backend = FakeStreamBackendAdapter()
+        val manager = StreamSessionManager(eventBus = bus, backendProvider = { backend }, clock = clock)
+        val created = manager.createSession("cli_02", CreateStreamSessionRequest())
+        val claimed = (manager.claimStreamToken(AuthCrypto.decodeBase64Url(created.response.streamToken!!)!!) as TokenClaimResult.Claimed).session
+
+        val gate = CompletableDeferred<Unit>()
+        val firstWriteStarted = CompletableDeferred<Unit>()
+        val writtenFrames = CopyOnWriteArrayList<SbspEnvelope>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        val sink = SbspOutboundSink(
+            session = claimed,
+            scope = scope,
+            writeFrameBytes = { bytes ->
+                val env = SbspCodec.decodeFrameBytes(bytes)
+                if (!firstWriteStarted.isCompleted) {
+                    firstWriteStarted.complete(Unit)
+                    gate.await()
+                }
+                writtenFrames.add(env)
+            },
+            closeConnection = {},
+            congestionDropTimeoutMs = 40L,
+            queueCapacity = 1,
+        )
+
+        try {
+            sink.sendVideoConfig(
+                SbspMessage.VideoConfig(848, 1920, 0, SbspProtocol.CODEC_H264, extradata = byteArrayOf(1, 2)),
+            )
+            firstWriteStarted.await()
+            sink.sendVideoFrame(SbspMessage.VideoFrame(ptsUs = 10L, encodedBytes = byteArrayOf(0x65), isKeyframe = true))
+
+            // Drop 2 consecutive delta frames during congestion -> MUST request keyframe ONLY ONCE
+            sink.sendVideoFrame(SbspMessage.VideoFrame(ptsUs = 20L, encodedBytes = byteArrayOf(0x41), isKeyframe = false))
+            sink.sendVideoFrame(SbspMessage.VideoFrame(ptsUs = 30L, encodedBytes = byteArrayOf(0x41), isKeyframe = false))
+            assertEquals(2L, claimed.droppedFrames.get())
+            assertEquals(1, backend.keyframeRequests.get())
+
+            // Unblock writer and enqueue a delta frame -> MUST NOT trigger a duplicate second requestKeyframe
+            gate.complete(Unit)
+            var waited = 0
+            while (writtenFrames.size < 2 && waited < 50) {
+                delay(10)
+                waited++
+            }
+            sink.sendVideoFrame(SbspMessage.VideoFrame(ptsUs = 40L, encodedBytes = byteArrayOf(0x41), isKeyframe = false))
+            assertEquals(1, backend.keyframeRequests.get())
+
+            // Next IDR keyframe arrives and clears the congestion episode cleanly
+            sink.sendVideoFrame(SbspMessage.VideoFrame(ptsUs = 50L, encodedBytes = byteArrayOf(0x65), isKeyframe = true))
+            waited = 0
+            while (writtenFrames.size < 4 && waited < 50) {
+                delay(10)
+                waited++
+            }
+            assertEquals(4, writtenFrames.size)
+            val deltaAfterDrop = writtenFrames[2].message as SbspMessage.VideoFrame
+            assertEquals(40L, deltaAfterDrop.ptsUs)
+            assertTrue(deltaAfterDrop.hasDiscontinuity)
+            assertEquals(1, backend.keyframeRequests.get())
+        } finally {
+            sink.close()
+            scope.cancel()
+        }
+    }
+
     private fun openTls13Socket(port: Int): SSLSocket {
         val ctx = trustAllClientContext("TLSv1.3")
         return (ctx.socketFactory.createSocket(InetAddress.getLoopbackAddress(), port) as SSLSocket).apply {

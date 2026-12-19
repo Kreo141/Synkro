@@ -14,7 +14,7 @@ use crate::decoder::{DecodedNv12Frame, VideoDecoder};
 use crate::mirror::ipc::MirrorTelemetry;
 use crate::stream::queue::VideoPacket;
 
-pub const DEFAULT_KEYFRAME_COOLDOWN: Duration = Duration::from_millis(500);
+pub const DEFAULT_KEYFRAME_COOLDOWN: Duration = Duration::from_millis(3000);
 pub const DEFAULT_MIRROR_MAX_LOGICAL_EDGE: f64 = 860.0;
 pub const MIN_MIRROR_LOGICAL_EDGE: f64 = 240.0;
 
@@ -358,6 +358,71 @@ mod tests {
         assert!(recovered.frame.is_some());
         assert!(!ctrl.awaiting_keyframe());
         assert_eq!(ctrl.skipped_delta_frames(), 3);
+    }
+
+    #[test]
+    fn default_keyframe_cooldown_is_3_seconds_to_prevent_reset_storms() {
+        assert_eq!(DEFAULT_KEYFRAME_COOLDOWN, Duration::from_millis(3000));
+        let dec = SyntheticNv12Decoder::new(DecoderConfig::default(), true).unwrap();
+        let mut ctrl = StreamDecodeController::new(dec, 848, 1920);
+        let t0 = Instant::now();
+
+        let _ = ctrl.handle_packet(
+            VideoPacket::Config(VideoConfigFrame {
+                seq: 1,
+                width: 848,
+                height: 1920,
+                rotation: 0,
+                codec_id: SbspCodecId::H264,
+                reserved: 0,
+                extradata: sps_pps_extradata(),
+            }),
+            t0,
+        );
+        let _ = ctrl.handle_packet(
+            VideoPacket::Frame(VideoFrame {
+                seq: 2,
+                flags: VIDEO_FLAG_KEYFRAME,
+                pts_us: 16_667,
+                encoded_bytes: idr_bytes(),
+            }),
+            t0 + Duration::from_millis(16),
+        );
+
+        let first = ctrl.handle_packet(
+            VideoPacket::Frame(VideoFrame {
+                seq: 4,
+                flags: VIDEO_FLAG_DISCONTINUITY,
+                pts_us: 50_000,
+                encoded_bytes: non_idr_bytes(),
+            }),
+            t0 + Duration::from_millis(50),
+        );
+        assert!(first.request_keyframe);
+
+        // Within 3000ms cooldown -> must NOT re-trigger REQUEST_KEYFRAME
+        let cooled = ctrl.handle_packet(
+            VideoPacket::Frame(VideoFrame {
+                seq: 5,
+                flags: 0,
+                pts_us: 2_500_000,
+                encoded_bytes: non_idr_bytes(),
+            }),
+            t0 + Duration::from_millis(2500),
+        );
+        assert!(!cooled.request_keyframe);
+
+        // At >= 3000ms cooldown -> allowed to re-trigger
+        let retry = ctrl.handle_packet(
+            VideoPacket::Frame(VideoFrame {
+                seq: 6,
+                flags: 0,
+                pts_us: 3_100_000,
+                encoded_bytes: non_idr_bytes(),
+            }),
+            t0 + Duration::from_millis(3100),
+        );
+        assert!(retry.request_keyframe);
     }
 
     #[test]

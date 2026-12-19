@@ -244,6 +244,7 @@ class ScrcpyProtocolTest {
         assertTrue("max_size=1280" in args)
         assertTrue("max_fps=60" in args)
         assertTrue("video_bit_rate=6000000" in args)
+        assertTrue("video_codec_options=i-frame-interval=2" in args)
     }
 
     @Test

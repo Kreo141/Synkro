@@ -15,7 +15,7 @@ use tracing::{info, warn};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::keyboard::ModifiersState;
 use winit::window::{Window, WindowAttributes, WindowId};
 
@@ -137,6 +137,29 @@ pub fn run_native_mirror_window(
 // ---------------------------------------------------------------------------
 // Interactive Mirror Window (Tasks C-08 & C-09)
 // ---------------------------------------------------------------------------
+
+/// Custom `winit` user events sent by background decode and SBSP threads for immediate wakeup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MirrorUserEvent {
+    /// A freshly decoded NV12 frame was published into [`LatestFrameSlot`].
+    FrameReady,
+    /// Shared stream geometry, telemetry, or screen-off state changed.
+    StateUpdated,
+    /// Session teardown requested by background thread or parent process.
+    Shutdown,
+}
+
+/// Typed `winit` event loop supporting cross-thread [`MirrorUserEvent`] wakeups.
+pub type MirrorEventLoop = EventLoop<MirrorUserEvent>;
+/// Cloneable `Send + Sync` wakeup proxy targeting [`MirrorEventLoop`].
+pub type MirrorEventProxy = EventLoopProxy<MirrorUserEvent>;
+
+/// Creates a `winit` 0.30 event loop supporting [`MirrorUserEvent`] cross-thread wakeups.
+pub fn create_mirror_event_loop() -> Result<MirrorEventLoop, String> {
+    EventLoop::<MirrorUserEvent>::with_user_event()
+        .build()
+        .map_err(|e| e.to_string())
+}
 
 /// Input actions emitted by the interactive mirror window to the async SBSP uplink task.
 #[derive(Debug, Clone)]
@@ -272,7 +295,7 @@ impl InteractiveMirrorApp {
     }
 }
 
-impl ApplicationHandler for InteractiveMirrorApp {
+impl ApplicationHandler<MirrorUserEvent> for InteractiveMirrorApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
@@ -314,17 +337,33 @@ impl ApplicationHandler for InteractiveMirrorApp {
         self.renderer = Some(renderer);
     }
 
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: MirrorUserEvent) {
+        match event {
+            MirrorUserEvent::FrameReady => {
+                if let Some(win) = self.window.as_ref() {
+                    win.request_redraw();
+                }
+            }
+            MirrorUserEvent::StateUpdated => {
+                self.sync_geometry_and_hud();
+            }
+            MirrorUserEvent::Shutdown => {
+                self.shutdown_flag.store(true, Ordering::Relaxed);
+                event_loop.exit();
+            }
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         if self.shutdown_flag.load(Ordering::Relaxed) {
             event_loop.exit();
             return;
         }
         self.sync_geometry_and_hud();
-        if let Some(win) = self.window.as_ref() {
-            win.request_redraw();
-        }
+        // Wait up to 500ms for HUD telemetry/shutdown housekeeping; FrameReady user events
+        // wake the loop immediately with zero polling jitter or idle CPU burn.
         event_loop.set_control_flow(ControlFlow::WaitUntil(
-            Instant::now() + Duration::from_millis(4),
+            Instant::now() + Duration::from_millis(500),
         ));
     }
 
@@ -344,6 +383,9 @@ impl ApplicationHandler for InteractiveMirrorApp {
                 self.physical_height = new_size.height.max(1);
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.resize(self.physical_width, self.physical_height);
+                }
+                if let Some(win) = self.window.as_ref() {
+                    win.request_redraw();
                 }
             }
             WindowEvent::Focused(false) => {
@@ -472,6 +514,10 @@ impl ApplicationHandler for InteractiveMirrorApp {
                             Err(err) => warn!(error = %err, "wgpu frame render error"),
                         }
                     }
+                } else if let Some(renderer) = self.renderer.as_mut() {
+                    if let Err(err) = renderer.render_last_frame() {
+                        warn!(error = %err, "wgpu static frame re-render error");
+                    }
                 }
             }
             _ => {}
@@ -479,8 +525,10 @@ impl ApplicationHandler for InteractiveMirrorApp {
     }
 }
 
-/// Runs the interactive C-08/C-09 native mirror window on the calling thread until closed.
-pub fn run_interactive_mirror_window(
+/// Runs the interactive C-08/C-09 native mirror window using a pre-created [`MirrorEventLoop`]
+/// so background decode threads can wake it via [`MirrorEventProxy`].
+pub fn run_interactive_mirror_window_with_loop(
+    event_loop: MirrorEventLoop,
     frame_slot: Arc<LatestFrameSlot>,
     shared_state: Arc<Mutex<SharedMirrorState>>,
     input_tx: mpsc::UnboundedSender<MirrorWindowInput>,
@@ -500,9 +548,8 @@ pub fn run_interactive_mirror_window(
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
-    let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::WaitUntil(
-        Instant::now() + Duration::from_millis(4),
+        Instant::now() + Duration::from_millis(500),
     ));
 
     let now = Instant::now();
@@ -532,4 +579,23 @@ pub fn run_interactive_mirror_window(
     };
 
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
+}
+
+/// Runs the interactive C-08/C-09 native mirror window on the calling thread until closed.
+pub fn run_interactive_mirror_window(
+    frame_slot: Arc<LatestFrameSlot>,
+    shared_state: Arc<Mutex<SharedMirrorState>>,
+    input_tx: mpsc::UnboundedSender<MirrorWindowInput>,
+    telemetry_cb: Arc<dyn Fn(MirrorTelemetry) + Send + Sync>,
+    shutdown_flag: Arc<AtomicBool>,
+) -> Result<(), String> {
+    let event_loop = create_mirror_event_loop()?;
+    run_interactive_mirror_window_with_loop(
+        event_loop,
+        frame_slot,
+        shared_state,
+        input_tx,
+        telemetry_cb,
+        shutdown_flag,
+    )
 }

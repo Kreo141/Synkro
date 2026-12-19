@@ -125,6 +125,26 @@ impl DecoderStats {
     }
 }
 
+/// YCbCr color matrix standard extracted from decoded video frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoColorSpace {
+    #[default]
+    Bt709,
+    Bt601,
+}
+
+/// YCbCr luminance/chroma quantization range extracted from decoded video frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum VideoColorRange {
+    /// Video / MPEG limited range (Y: 16..235, Cb/Cr: 16..240).
+    #[default]
+    Limited,
+    /// Full / JPEG range (Y/Cb/Cr: 0..255).
+    Full,
+}
+
 /// Owned NV12 (Y + interleaved UV) decoded video frame ready for GPU `R8Unorm` + `Rg8Unorm` upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodedNv12Frame {
@@ -137,6 +157,8 @@ pub struct DecodedNv12Frame {
     pub pts_us: u64,
     pub decode_time_us: u64,
     pub backend: DecoderBackend,
+    pub color_space: VideoColorSpace,
+    pub color_range: VideoColorRange,
 }
 
 impl DecodedNv12Frame {
@@ -231,6 +253,8 @@ impl DecodedNv12Frame {
             pts_us,
             decode_time_us: 0,
             backend,
+            color_space: VideoColorSpace::Bt709,
+            color_range: VideoColorRange::Limited,
         }
     }
 }

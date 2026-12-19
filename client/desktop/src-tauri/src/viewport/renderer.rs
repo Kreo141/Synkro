@@ -7,8 +7,8 @@ use thiserror::Error;
 use tracing::info;
 use winit::window::Window;
 
-use crate::decoder::DecodedNv12Frame;
-use crate::viewport::{ViewportTransform, NV12_BT709_WGSL};
+use crate::decoder::{DecodedNv12Frame, VideoColorRange, VideoColorSpace};
+use crate::viewport::{ViewportRenderUniforms, ViewportTransform, NV12_BT709_WGSL};
 
 #[derive(Debug, Error)]
 pub enum RendererError {
@@ -30,18 +30,21 @@ struct Nv12Textures {
     bind_group: wgpu::BindGroup,
 }
 
-/// Hardware-accelerated `wgpu` renderer presenting NV12 frames via BT.709 WGSL shader.
+/// Hardware-accelerated `wgpu` renderer presenting NV12 frames via color-aware WGSL shader.
 pub struct Nv12WgpuRenderer {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface_config: wgpu::SurfaceConfiguration,
+    surface_is_srgb: bool,
     pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     uniform_buffer: wgpu::Buffer,
     textures: Option<Nv12Textures>,
     transform: ViewportTransform,
+    color_space: VideoColorSpace,
+    color_range: VideoColorRange,
 }
 
 impl Nv12WgpuRenderer {
@@ -73,17 +76,29 @@ impl Nv12WgpuRenderer {
             .map_err(|e| RendererError::RequestDevice(e.to_string()))?;
 
         let caps = surface.get_capabilities(&adapter);
+        // Prefer a non-sRGB Unorm surface (e.g. Bgra8Unorm / Rgba8Unorm) because decoded video
+        // YCbCr->RGB is already gamma-encoded; writing it to an *Srgb attachment without EOTF
+        // applies double gamma (washed-out gray). If only *Srgb formats exist, `surface_is_srgb`
+        // instructs `shader.wgsl` to apply the exact sRGB->linear EOTF before returning.
         let format = caps
             .formats
             .iter()
             .copied()
-            .find(wgpu::TextureFormat::is_srgb)
+            .find(|f| !f.is_srgb())
             .unwrap_or(caps.formats[0]);
+        let surface_is_srgb = format.is_srgb();
         let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
             wgpu::PresentMode::Mailbox
         } else {
             wgpu::PresentMode::Fifo
         };
+
+        info!(
+            ?format,
+            surface_is_srgb,
+            ?present_mode,
+            "configured wgpu NV12 swapchain surface"
+        );
 
         let surface_config = wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -133,7 +148,7 @@ impl Nv12WgpuRenderer {
                 },
                 wgpu::BindGroupLayoutEntry {
                     binding: 3,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -184,24 +199,29 @@ impl Nv12WgpuRenderer {
         });
 
         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("synkro-letterbox-uniforms"),
-            size: 16,
+            label: Some("synkro-viewport-uniforms"),
+            size: ViewportRenderUniforms::BYTE_SIZE as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
-        Ok(Self {
+        let renderer = Self {
             surface,
             device,
             queue,
             surface_config,
+            surface_is_srgb,
             pipeline,
             bind_group_layout,
             sampler,
             uniform_buffer,
             textures: None,
             transform: ViewportTransform::new(1920, 1080, 0),
-        })
+            color_space: VideoColorSpace::Bt709,
+            color_range: VideoColorRange::Limited,
+        };
+        renderer.update_letterbox_uniforms();
+        Ok(renderer)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -218,8 +238,16 @@ impl Nv12WgpuRenderer {
         let rect = self
             .transform
             .compute_letterbox(self.surface_config.width, self.surface_config.height);
+        let uniforms = ViewportRenderUniforms {
+            letterbox: rect,
+            src_width: self.transform.video_width,
+            src_height: self.transform.video_height,
+            color_space: self.color_space,
+            color_range: self.color_range,
+            surface_is_srgb: self.surface_is_srgb,
+        };
         self.queue
-            .write_buffer(&self.uniform_buffer, 0, &rect.to_uniform_bytes());
+            .write_buffer(&self.uniform_buffer, 0, &uniforms.to_uniform_bytes());
     }
 
     fn ensure_textures(&mut self, width: u32, height: u32) {
@@ -303,6 +331,12 @@ impl Nv12WgpuRenderer {
         let start = Instant::now();
         self.ensure_textures(frame.width, frame.height);
 
+        if frame.color_space != self.color_space || frame.color_range != self.color_range {
+            self.color_space = frame.color_space;
+            self.color_range = frame.color_range;
+            self.update_letterbox_uniforms();
+        }
+
         let textures = self
             .textures
             .as_ref()
@@ -348,10 +382,34 @@ impl Nv12WgpuRenderer {
             },
         );
 
-        let output = self
-            .surface
-            .get_current_texture()
-            .map_err(|e| RendererError::SurfaceTexture(e.to_string()))?;
+        self.render_current_textures(start)
+    }
+
+    /// Re-presents the most recently uploaded GPU NV12 textures without re-uploading.
+    /// Keeps static phone screens visible immediately after window resize or expose events.
+    pub fn render_last_frame(&mut self) -> Result<u64, RendererError> {
+        if self.textures.is_none() {
+            return Ok(0);
+        }
+        self.render_current_textures(Instant::now())
+    }
+
+    fn render_current_textures(&mut self, start: Instant) -> Result<u64, RendererError> {
+        let Some(textures) = self.textures.as_ref() else {
+            return Ok(0);
+        };
+
+        let output = match self.surface.get_current_texture() {
+            Ok(tex) => tex,
+            Err(wgpu::SurfaceError::Outdated | wgpu::SurfaceError::Lost) => {
+                self.surface.configure(&self.device, &self.surface_config);
+                self.surface
+                    .get_current_texture()
+                    .map_err(|e| RendererError::SurfaceTexture(e.to_string()))?
+            }
+            Err(wgpu::SurfaceError::Timeout) => return Ok(0),
+            Err(e) => return Err(RendererError::SurfaceTexture(e.to_string())),
+        };
         let view = output
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());

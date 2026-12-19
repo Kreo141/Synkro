@@ -24,7 +24,8 @@ use crate::mirror::pipeline::StreamDecodeController;
 use crate::stream::client::{SbspClient, SbspClientConfig, SbspStreamEvent};
 use crate::stream::protocol::{GlobalAction, SbspBackendMode, SetClipboardFrame};
 use crate::viewport::window::{
-    run_interactive_mirror_window, MirrorWindowInput, SharedMirrorState,
+    create_mirror_event_loop, run_interactive_mirror_window_with_loop, MirrorUserEvent,
+    MirrorWindowInput, SharedMirrorState,
 };
 
 fn emit_child_event(stdout_lock: &Mutex<io::Stdout>, event: &MirrorChildEvent) {
@@ -106,6 +107,21 @@ pub fn run_mirror_child_process() -> i32 {
     let (input_tx, mut input_rx) = mpsc::unbounded_channel::<MirrorWindowInput>();
     let (parent_cmd_tx, mut parent_cmd_rx) = mpsc::unbounded_channel::<MirrorParentCommand>();
 
+    let event_loop = match create_mirror_event_loop() {
+        Ok(el) => el,
+        Err(err) => {
+            emit_child_event(
+                &stdout_lock,
+                &MirrorChildEvent::StreamError {
+                    code: "VIEWPORT_ERROR".to_owned(),
+                    reason: err,
+                },
+            );
+            return 1;
+        }
+    };
+    let event_proxy = event_loop.create_proxy();
+
     let init_w = launch.initial_width.max(360);
     let init_h = launch.initial_height.max(360);
     let shared_state = Arc::new(Mutex::new(SharedMirrorState {
@@ -133,6 +149,7 @@ pub fn run_mirror_child_process() -> i32 {
 
     // Dedicated blocking stdin thread reading MirrorParentCommand lines from parent Tauri
     let cmd_shutdown_flag = Arc::clone(&shutdown_flag);
+    let cmd_proxy = event_proxy.clone();
     thread::spawn(move || {
         let mut line = String::new();
         loop {
@@ -142,6 +159,7 @@ pub fn run_mirror_child_process() -> i32 {
                     // Parent closed stdin -> shut down mirror cleanly
                     cmd_shutdown_flag.store(true, Ordering::Relaxed);
                     let _ = parent_cmd_tx.send(MirrorParentCommand::Shutdown);
+                    let _ = cmd_proxy.send_event(MirrorUserEvent::Shutdown);
                     break;
                 }
                 Ok(_) => {
@@ -155,6 +173,7 @@ pub fn run_mirror_child_process() -> i32 {
                             let _ = parent_cmd_tx.send(cmd);
                             if is_shutdown {
                                 cmd_shutdown_flag.store(true, Ordering::Relaxed);
+                                let _ = cmd_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                         }
@@ -163,18 +182,21 @@ pub fn run_mirror_child_process() -> i32 {
                 }
                 Err(_) => {
                     cmd_shutdown_flag.store(true, Ordering::Relaxed);
+                    let _ = cmd_proxy.send_event(MirrorUserEvent::Shutdown);
                     break;
                 }
             }
         }
     });
 
-    // Background Tokio runtime thread: SBSP/1 TLS :8444 + decode pipeline + uplink forwarding
+    // Background Tokio runtime thread: SBSP/1 TLS :8444 + uplink forwarding
+    // (Video decoding runs on its own dedicated OS thread so libavcodec never blocks Tokio!)
     let bg_slot = Arc::clone(&frame_slot);
     let bg_state = Arc::clone(&shared_state);
     let bg_stdout = Arc::clone(&stdout_lock);
     let bg_shutdown = Arc::clone(&shutdown_flag);
     let bg_launch = launch.clone();
+    let bg_proxy = event_proxy.clone();
 
     let bg_thread = thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -202,14 +224,25 @@ pub fn run_mirror_child_process() -> i32 {
                         },
                     );
                     bg_shutdown.store(true, Ordering::Relaxed);
+                    let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                     return;
                 }
             };
 
             let sh = session.server_hello;
             let resolved_backend = backend_label(sh.backend_mode, &bg_launch.backend);
-            let resolved_w = u32::from(sh.initial_width).max(init_w);
-            let resolved_h = u32::from(sh.initial_height).max(init_h);
+            // Prefer authoritative non-zero dimensions from SBSP ServerHello rather than
+            // mixing portrait/landscape dimensions via `.max(init_w)` / `.max(init_h)`.
+            let resolved_w = if sh.initial_width > 0 {
+                u32::from(sh.initial_width)
+            } else {
+                init_w
+            };
+            let resolved_h = if sh.initial_height > 0 {
+                u32::from(sh.initial_height)
+            } else {
+                init_h
+            };
             let resolved_rot = u16::from(sh.initial_rotation % 4) * 90;
 
             {
@@ -220,6 +253,7 @@ pub fn run_mirror_child_process() -> i32 {
                 st.telemetry.backend_mode = resolved_backend.clone();
                 st.resize_generation = st.resize_generation.saturating_add(1);
             }
+            let _ = bg_proxy.send_event(MirrorUserEvent::StateUpdated);
 
             emit_child_event(
                 &bg_stdout,
@@ -233,31 +267,43 @@ pub fn run_mirror_child_process() -> i32 {
                 },
             );
 
-            // Spawn dedicated OS decode thread so libavcodec never stalls Tokio async tasks
+            // Spawn a real dedicated OS decode thread so synchronous libavcodec decode and
+            // VA-API/D3D11VA VRAM readback NEVER block the 2-worker Tokio network runtime.
             let mut video_rx = session.video_rx;
             let decode_sender = session.sender.clone();
             let decode_state = Arc::clone(&bg_state);
             let decode_slot = Arc::clone(&bg_slot);
-            let mut decode_ctrl = StreamDecodeController::new(decoder, resolved_w, resolved_h);
+            let decode_proxy = bg_proxy.clone();
 
-            let decode_task = tokio::spawn(async move {
-                while let Some(packet) = video_rx.recv().await {
-                    let outcome = decode_ctrl.handle_packet(packet, Instant::now());
-                    if let Some((w, h, rot)) = outcome.config_changed {
-                        let mut st = decode_state.lock().unwrap_or_else(|e| e.into_inner());
-                        st.telemetry.width = w;
-                        st.telemetry.height = h;
-                        st.telemetry.rotation_deg = rot;
-                        st.resize_generation = st.resize_generation.saturating_add(1);
+            let decode_thread = thread::Builder::new()
+                .name("synkro-video-decode".to_owned())
+                .spawn(move || {
+                    let mut decode_ctrl =
+                        StreamDecodeController::new(decoder, resolved_w, resolved_h);
+                    while let Some(packet) = video_rx.recv_blocking() {
+                        let outcome = decode_ctrl.handle_packet(packet, Instant::now());
+                        if let Some((w, h, rot)) = outcome.config_changed {
+                            {
+                                let mut st = decode_state
+                                    .lock()
+                                    .unwrap_or_else(|e| e.into_inner());
+                                st.telemetry.width = w;
+                                st.telemetry.height = h;
+                                st.telemetry.rotation_deg = rot;
+                                st.resize_generation = st.resize_generation.saturating_add(1);
+                            }
+                            let _ = decode_proxy.send_event(MirrorUserEvent::StateUpdated);
+                        }
+                        if outcome.request_keyframe {
+                            let _ = decode_sender.try_request_keyframe();
+                        }
+                        if let Some(frame) = outcome.frame {
+                            decode_slot.publish(frame);
+                            let _ = decode_proxy.send_event(MirrorUserEvent::FrameReady);
+                        }
                     }
-                    if outcome.request_keyframe {
-                        let _ = decode_sender.request_keyframe().await;
-                    }
-                    if let Some(frame) = outcome.frame {
-                        decode_slot.publish(frame);
-                    }
-                }
-            });
+                })
+                .expect("failed to spawn dedicated video decode OS thread");
 
             let mut clipboard_seq: u64 = 1;
             let mut events_rx = session.events_rx;
@@ -282,6 +328,8 @@ pub fn run_mirror_child_process() -> i32 {
                                 if dims_changed {
                                     st.resize_generation = st.resize_generation.saturating_add(1);
                                 }
+                                drop(st);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::StateUpdated);
                             }
                             Some(SbspStreamEvent::Clipboard(cb)) => {
                                 emit_child_event(
@@ -308,6 +356,7 @@ pub fn run_mirror_child_process() -> i32 {
                                     },
                                 );
                                 bg_shutdown.store(true, Ordering::Relaxed);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                             Some(SbspStreamEvent::Stalled { silent_for_ms }) => {
@@ -316,6 +365,7 @@ pub fn run_mirror_child_process() -> i32 {
                                     &MirrorChildEvent::Stalled { silent_for_ms },
                                 );
                                 bg_shutdown.store(true, Ordering::Relaxed);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                             Some(SbspStreamEvent::Disconnected { reason }) => {
@@ -324,10 +374,12 @@ pub fn run_mirror_child_process() -> i32 {
                                     &MirrorChildEvent::Closed { reason },
                                 );
                                 bg_shutdown.store(true, Ordering::Relaxed);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                             Some(SbspStreamEvent::Closed) | None => {
                                 bg_shutdown.store(true, Ordering::Relaxed);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                             Some(SbspStreamEvent::VideoConfig(_))
@@ -335,7 +387,12 @@ pub fn run_mirror_child_process() -> i32 {
                         }
                     }
 
-                    Some(win_input) = input_rx.recv() => {
+                    maybe_input = input_rx.recv() => {
+                        let Some(win_input) = maybe_input else {
+                            // Window closed and dropped `input_tx` -> tear down session immediately
+                            bg_shutdown.store(true, Ordering::Relaxed);
+                            break;
+                        };
                         match win_input {
                             MirrorWindowInput::Uplink(frame) => {
                                 let res = match frame {
@@ -380,12 +437,16 @@ pub fn run_mirror_child_process() -> i32 {
                                 let _ = sender.request_keyframe().await;
                             }
                             MirrorParentCommand::SetScreenOffState { screen_off } => {
-                                let mut st = bg_state.lock().unwrap_or_else(|e| e.into_inner());
-                                st.telemetry.turn_screen_off = screen_off;
-                                st.telemetry.screen_on = !screen_off;
+                                {
+                                    let mut st = bg_state.lock().unwrap_or_else(|e| e.into_inner());
+                                    st.telemetry.turn_screen_off = screen_off;
+                                    st.telemetry.screen_on = !screen_off;
+                                }
+                                let _ = bg_proxy.send_event(MirrorUserEvent::StateUpdated);
                             }
                             MirrorParentCommand::Shutdown => {
                                 bg_shutdown.store(true, Ordering::Relaxed);
+                                let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                         }
@@ -393,8 +454,15 @@ pub fn run_mirror_child_process() -> i32 {
                 }
             }
 
+            // Drop `events_rx` BEFORE signaling shutdown so any in-flight `events_tx.send().await`
+            // in the SBSP reader task unblocks immediately and closes `video_tx`, guaranteeing
+            // `decode_thread` exits `recv_blocking()` without deadlock.
+            drop(events_rx);
             sender.close();
-            let _ = decode_task.await;
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = decode_thread.join();
+            })
+            .await;
         });
     });
 
@@ -404,7 +472,8 @@ pub fn run_mirror_child_process() -> i32 {
         emit_child_event(&telemetry_stdout, &MirrorChildEvent::Telemetry(telemetry));
     });
 
-    let win_res = run_interactive_mirror_window(
+    let win_res = run_interactive_mirror_window_with_loop(
+        event_loop,
         frame_slot,
         shared_state,
         input_tx,

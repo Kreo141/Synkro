@@ -32,6 +32,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Unit tests for ShizukuScrcpyAdapter (Tasks S-08 & S-09):
@@ -267,6 +268,8 @@ class ShizukuScrcpyAdapterTest {
         fakeService: FakeUserServiceHandle,
         shizuku: FakeShizukuManager = FakeShizukuManager(),
         clipboardEnabled: AtomicBoolean = AtomicBoolean(true),
+        resetVideoCooldownMs: Long = ShizukuScrcpyAdapter.DEFAULT_RESET_VIDEO_COOLDOWN_MS,
+        clockMillis: () -> Long = { System.currentTimeMillis() },
     ): ShizukuScrcpyAdapter {
         val sampleJar = "mock-scrcpy-jar".toByteArray(StandardCharsets.UTF_8)
         val sampleSha = ScrcpyAssetVerifier.sha256Hex(sampleJar)
@@ -278,6 +281,8 @@ class ShizukuScrcpyAdapterTest {
             clipboardSyncEnabled = { clipboardEnabled.get() },
             expectedSha256 = sampleSha,
             bridgeAcceptTimeoutMs = 4_000,
+            resetVideoCooldownMs = resetVideoCooldownMs,
+            clockMillis = clockMillis,
         )
     }
 
@@ -413,5 +418,51 @@ class ShizukuScrcpyAdapterTest {
 
         assertEquals(SbspProtocol.ERR_SHIZUKU_DIED, callbacks.fatalErrors.first().first)
         assertEquals(true, fakeService.displayPowerCalls.lastOrNull())
+    }
+
+    @Test
+    fun requestKeyframe_enforcesCooldownToPreventResetVideoTeardownStorm() = runBlocking {
+        val fakeService = FakeUserServiceHandle()
+        val nowMs = AtomicLong(10_000L)
+        val adapter = newAdapter(
+            fakeService = fakeService,
+            resetVideoCooldownMs = 5_000L,
+            clockMillis = { nowMs.get() },
+        )
+        val sink = RecordingSink()
+        val callbacks = RecordingCallbacks()
+
+        adapter.prepareSession("str_05", CreateStreamSessionRequest(), callbacks)
+        val captureJob = launch(Dispatchers.IO) {
+            adapter.startCapture("str_05", sink)
+        }
+        awaitCondition { sink.configs.size >= 1 }
+
+        // First request succeeds and emits a single 0x11 RESET_VIDEO byte
+        adapter.requestKeyframe("str_05")
+        awaitCondition {
+            fakeService.controlBytesSnapshot().count { it == ScrcpyControlEncoder.TYPE_RESET_VIDEO } == 1
+        }
+
+        // Rapid burst within 5s cooldown must be suppressed (prevents VirtualDisplay teardown storm)
+        nowMs.addAndGet(500L)
+        adapter.requestKeyframe("str_05")
+        nowMs.addAndGet(4_000L) // +4.5s total (< 5s)
+        adapter.requestKeyframe("str_05")
+        delay(80)
+        assertEquals(
+            1,
+            fakeService.controlBytesSnapshot().count { it == ScrcpyControlEncoder.TYPE_RESET_VIDEO },
+        )
+
+        // After >= 5s cooldown elapses, a subsequent explicit recovery request is permitted
+        nowMs.addAndGet(600L) // +5.1s total
+        adapter.requestKeyframe("str_05")
+        awaitCondition {
+            fakeService.controlBytesSnapshot().count { it == ScrcpyControlEncoder.TYPE_RESET_VIDEO } == 2
+        }
+
+        adapter.stopSession("str_05")
+        captureJob.join()
     }
 }

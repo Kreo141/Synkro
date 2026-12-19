@@ -120,11 +120,9 @@ class SbspOutboundSink(
                 pendingDiscontinuity.compareAndSet(true, false)
             }
             session.encodedFrames.incrementAndGet()
-            if (keyframeRequestedOnCongestion.compareAndSet(true, false)) {
-                runCatching { session.adapter.requestKeyframe(session.sessionId) }
-            }
         } else {
-            // Congestion detected: drop delta frame cleanly & request IDR keyframe.
+            // Congestion detected: drop delta frame cleanly & request at most one IDR keyframe
+            // per congestion episode (cleared when the next IDR keyframe is actually received).
             session.droppedFrames.incrementAndGet()
             pendingDiscontinuity.set(true)
             if (keyframeRequestedOnCongestion.compareAndSet(false, true)) {
@@ -187,7 +185,7 @@ class SbspOutboundSink(
 
     companion object {
         const val DEFAULT_CONGESTION_DROP_TIMEOUT_MS: Long = 50L
-        const val DEFAULT_QUEUE_CAPACITY: Int = 2
+        const val DEFAULT_QUEUE_CAPACITY: Int = 8
     }
 }
 

@@ -81,6 +81,22 @@
   - `src/mirror/child.rs` (`#[cfg(feature = "native-video")]`): Isolated `--mirror-session` child process (`main.rs` intercepts `--mirror-session` before Tauri/GTK init), routing `tracing` strictly to `stderr`, reading `MirrorLaunchConfig` from `stdin` (zero CLI token leakage), wiring `SbspClient` + `FfmpegVideoDecoder` + `StreamDecodeController` → `LatestFrameSlot`, and running `run_interactive_mirror_window` on the child main thread.
   - `src/mirror/mod.rs` & `src/lib.rs`: Parent `MirrorSessionManager` (`start_mirror_session`, `stop_mirror_session`, `send_global_action`, `send_clipboard`, `send_text`, `request_keyframe`, `set_screen_off`, guaranteed `DELETE /api/v1/stream/sessions/{sessionId}` cleanup on close/exit, Tauri event bridge emitting `synkro://mirror-telemetry`, `synkro://mirror-state`, `synkro://mirror-clipboard`), plus `remove_local_device_profile` Tauri command & unit test.
 
+- **Native Video Quality & Low-Latency Pipeline Fixes (M2 Live-Mirror Tuning):**
+  - `src/viewport/renderer.rs`, `src/viewport/shader.wgsl`, `src/viewport/mod.rs`:
+    - Fixed washed-out sRGB double-gamma bug by preferring non-sRGB `Unorm` swapchain formats (`find(|f| !f.is_srgb())`, e.g. `Bgra8Unorm`/`Rgba8Unorm`) and adding an IEC 61966-2-1 sRGB→linear EOTF fallback gated by `surface_is_srgb` in the 48-byte `ViewportRenderUniforms` buffer.
+    - Added dynamic YCbCr color matrix (`BT.709` / `BT.601`) and quantization range (`Limited` 16–235 / `Full` 0–255) uniforms driven by decoded `AVFrame` metadata.
+    - Added a uniform-branch 4-tap supersampled box downscale filter in `shader.wgsl` when scaling below `0.75×` (eliminating `<0.5×` single-tap bilinear text aliasing at `860px` logical height).
+    - Added automatic `SurfaceError::Outdated | Lost` surface reconfiguration and `render_last_frame()` so static screens stay rendered immediately on window resize/expose.
+  - `src/decoder/mod.rs` & `src/decoder/ffmpeg_hw.rs`:
+    - Added `VideoColorSpace` / `VideoColorRange` on `DecodedNv12Frame` (read from `AVFrame` *before* `av_hwframe_transfer_data`).
+    - Enforced `thread_count = 1` for HW decoders (`VA-API` / `D3D11VA`) and `thread_type = FF_THREAD_SLICE` for SW CPU fallback (eliminating multi-frame `FF_THREAD_FRAME` decode latency).
+    - Drained all queued decoded frames in a `while` loop on `receive_frame()` (transferring only the newest `AVFrame`), handled `send_packet` `EAGAIN` by draining instead of failing into `REQUEST_KEYFRAME`, included transfer time in `decode_time_us`, avoided unnecessary codec context teardown when `VIDEO_CONFIG` dimensions/extradata are unchanged, and prepended cached SPS/PPS atomically onto the first access unit.
+  - `src/stream/queue.rs`, `src/stream/client.rs`, `src/stream/protocol.rs`, `src/mirror/pipeline.rs`, `src/mirror/child.rs`, `src/viewport/window.rs`:
+    - Moved synchronous FFmpeg decoding off `tokio::spawn` onto a real dedicated OS thread (`synkro-video-decode`) using `VideoPacketReceiver::recv_blocking()` and non-blocking `try_request_keyframe()`.
+    - Raised `VIDEO_QUEUE_CAPACITY` from `2` → `8`, fixed eviction to preserve IDR keyframes over delta frames and tag the exact post-gap delta frame with `VIDEO_FLAG_DISCONTINUITY`, and bumped `DEFAULT_KEYFRAME_COOLDOWN` from `500ms` → `3000ms`.
+    - Replaced 4ms `winit` polling with cross-thread `EventLoopProxy<MirrorUserEvent>` (`FrameReady`, `StateUpdated`, `Shutdown`) immediate wakeup + `render_last_frame()` on resize/expose.
+    - Buffered TLS reads with `BufReader::with_capacity(64 KiB)`, eliminated extra `VideoFrame` payload clone via `drain(..8)`, and preferred non-zero `ServerHello` initial dimensions.
+
 ---
 
 ## 3. LGPL-2.1 FFmpeg Licensing & Manual C-06 Smoke Check Instructions

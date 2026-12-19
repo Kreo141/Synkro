@@ -122,6 +122,10 @@ class ScrcpyBridgeController(
             val vTcp = try {
                 Socket(loopback, videoBridgePort).apply {
                     tcpNoDelay = true
+                    runCatching {
+                        sendBufferSize = LOOPBACK_SOCKET_BUFFER_BYTES
+                        receiveBufferSize = LOOPBACK_SOCKET_BUFFER_BYTES
+                    }
                     outputStream.write(videoNonce)
                     outputStream.flush()
                 }
@@ -447,7 +451,8 @@ class ScrcpyBridgeController(
         const val DEFAULT_TMP_JAR_PATH: String =
             "/data/local/tmp/synkro_scrcpy_server_${ScrcpyAssetVerifier.SCRCPY_VERSION}.jar"
         private const val NONCE_BYTES: Int = ScrcpyBridgeProtocol.NONCE_BYTES
-        private const val BRIDGE_BUFFER_BYTES: Int = 16 * 1024
+        private const val BRIDGE_BUFFER_BYTES: Int = 64 * 1024
+        private const val LOOPBACK_SOCKET_BUFFER_BYTES: Int = 256 * 1024
         private const val LOCAL_SOCKET_CONNECT_TIMEOUT_MS: Long = 5_000L
         private const val LOCAL_SOCKET_RETRY_INTERVAL_MS: Long = 25L
         private const val CONTROL_UPLINK_JOIN_MS: Long = 150L

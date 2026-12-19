@@ -30,6 +30,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.BufferedInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
@@ -56,6 +57,8 @@ class ShizukuScrcpyAdapter(
     private val clipboardSyncEnabled: () -> Boolean,
     private val expectedSha256: String = ScrcpyAssetVerifier.SCRCPY_EXPECTED_SHA256,
     private val bridgeAcceptTimeoutMs: Int = DEFAULT_BRIDGE_ACCEPT_TIMEOUT_MS,
+    private val resetVideoCooldownMs: Long = DEFAULT_RESET_VIDEO_COOLDOWN_MS,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) : StreamBackendAdapter {
 
     override val mode: StreamBackendMode = StreamBackendMode.SHIZUKU_SCRCPY
@@ -69,6 +72,7 @@ class ShizukuScrcpyAdapter(
     private val fatalReported = AtomicBoolean(false)
     private val reconfigureGeneration = AtomicInteger(0)
     private val clipboardSeq = AtomicLong(0L)
+    private val lastResetVideoMs = AtomicLong(NEVER_RESET_MS)
 
     @Volatile private var activeSessionId: String? = null
     @Volatile private var callbacks: StreamBackendCallbacks? = null
@@ -116,6 +120,7 @@ class ShizukuScrcpyAdapter(
         this.currentRotation = geometry.rotation
         this.stopped.set(false)
         this.fatalReported.set(false)
+        this.lastResetVideoMs.set(NEVER_RESET_MS)
 
         return PreparedStreamBackend(
             initialState = StreamSessionState.READY,
@@ -295,9 +300,29 @@ class ShizukuScrcpyAdapter(
     }
 
     override suspend fun requestKeyframe(sessionId: String) {
-        if (stopped.get()) return
+        if (stopped.get() || activeControlOut == null) return
+        // scrcpy-server v3.3.4 opcode 0x11 (TYPE_RESET_VIDEO) tears down and recreates the entire
+        // VirtualDisplay + MediaCodec encoder (~200-500ms stall + cold-start QP reset). Enforce a
+        // strict cooldown so transient packet/congestion events cannot trigger a teardown storm;
+        // periodic clean IDRs are delivered naturally via video_codec_options=i-frame-interval=2.
+        if (!tryAcquireResetVideoPermit()) {
+            return
+        }
         withContext(Dispatchers.IO) {
             runCatching { writeControlRaw(ScrcpyControlEncoder.encodeResetVideo()) }
+        }
+    }
+
+    private fun tryAcquireResetVideoPermit(): Boolean {
+        val now = clockMillis()
+        while (true) {
+            val prev = lastResetVideoMs.get()
+            if (prev != NEVER_RESET_MS && (now - prev) < resetVideoCooldownMs) {
+                return false
+            }
+            if (lastResetVideoMs.compareAndSet(prev, now)) {
+                return true
+            }
         }
     }
 
@@ -391,7 +416,7 @@ class ShizukuScrcpyAdapter(
         videoSocket: Socket,
         frameSink: StreamFrameSink,
     ) {
-        val input = videoSocket.inputStream
+        val input = BufferedInputStream(videoSocket.inputStream, VIDEO_READ_BUFFER_BYTES)
         val header = ScrcpyVideoStreamParser.readStreamHeader(input)
         var trackedWidth = header.width
         var trackedHeight = header.height
@@ -558,6 +583,7 @@ class ShizukuScrcpyAdapter(
         while (System.currentTimeMillis() < deadlineMs) {
             val peer = serverSocket.accept()
             peer.tcpNoDelay = true
+            runCatching { peer.receiveBufferSize = LOOPBACK_SOCKET_BUFFER_BYTES }
             peer.soTimeout = NONCE_READ_TIMEOUT_MS
             val receivedNonce = runCatching {
                 ScrcpyVideoStreamParser.readExact(peer.inputStream, NONCE_BYTES)
@@ -634,7 +660,11 @@ class ShizukuScrcpyAdapter(
         private const val TAG: String = "SynkroScrcpy"
         private const val NONCE_BYTES: Int = 16
         private const val NONCE_READ_TIMEOUT_MS: Int = 2_000
+        private const val VIDEO_READ_BUFFER_BYTES: Int = 64 * 1024
+        private const val LOOPBACK_SOCKET_BUFFER_BYTES: Int = 256 * 1024
+        private const val NEVER_RESET_MS: Long = Long.MIN_VALUE
         const val DEFAULT_BRIDGE_ACCEPT_TIMEOUT_MS: Int = 8_000
+        const val DEFAULT_RESET_VIDEO_COOLDOWN_MS: Long = 5_000L
 
         /**
          * Scales display dimensions to fit within `maxDimension` on the longest edge while keeping

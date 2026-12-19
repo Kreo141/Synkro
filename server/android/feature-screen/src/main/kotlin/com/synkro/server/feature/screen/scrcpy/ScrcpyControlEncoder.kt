@@ -61,6 +61,10 @@ object ScrcpyControlEncoder {
             "max_size=$maxDimension",
             "max_fps=$maxFps",
             "video_bit_rate=$bitrateBps",
+            // Override scrcpy-server's 10s i-frame-interval default so MediaCodec emits clean
+            // periodic IDRs every 2s without destructive 0x11 VirtualDisplay teardowns.
+            // Note: scrcpy-server v3.3.4 sets MediaFormat KEY_COLOR_RANGE = COLOR_RANGE_LIMITED (2).
+            "video_codec_options=i-frame-interval=2",
             "stay_awake=true",
             "power_off_on_close=false",
             "cleanup=true",
