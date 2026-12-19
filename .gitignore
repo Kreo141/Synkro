@@ -16,6 +16,8 @@ server/android/feature-screen/src/main/assets/scrcpy-server.jar
 
 # Desktop / Rust / Tauri / Node (client/desktop)
 client/desktop/node_modules/
+# Desktop builds use pnpm.
+client/desktop/package-lock.json
 client/desktop/dist/
 client/desktop/src-tauri/target/
 client/desktop/src-tauri/gen/
