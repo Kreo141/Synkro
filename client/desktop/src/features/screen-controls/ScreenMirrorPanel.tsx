@@ -1,8 +1,14 @@
 import { useState } from "react";
-import type { CreateStreamSessionRequest, StreamSessionResponse } from "../../contracts/v1.ts";
+import { StreamSettings } from "./StreamSettings.tsx";
+import type {
+  StreamBackendPreference,
+  CreateStreamSessionRequest,
+  StreamSessionResponse,
+} from "../../contracts/v1.ts";
 import type { DeviceProfile, MirrorTelemetry } from "../../lib/tauri.ts";
 import {
   SBSP_GLOBAL_ACTIONS,
+  type StreamQuality,
   type ReceivedClipboardItem,
   type SbspGlobalActionId,
 } from "./store.ts";
@@ -13,6 +19,12 @@ export interface ScreenMirrorPanelProps {
   activeSession: StreamSessionResponse | null;
   isRunning: boolean;
   busy: boolean;
+  awaitingConsent: boolean;
+  recovering: boolean;
+  inputCapabilities: number | null;
+  quality: StreamQuality;
+  onApplyQuality: (quality: StreamQuality) => void;
+  onSendText: (text: string) => void;
   turnScreenOff: boolean;
   telemetry: MirrorTelemetry | null;
   receivedClipboard: ReceivedClipboardItem | null;
@@ -37,12 +49,32 @@ interface NavActionButton {
 }
 
 const NAV_ACTIONS: readonly NavActionButton[] = [
-  { id: SBSP_GLOBAL_ACTIONS.BACK, label: "Back", shortcut: "Alt+Left / Right-click" },
-  { id: SBSP_GLOBAL_ACTIONS.HOME, label: "Home", shortcut: "Alt+H / Middle-click" },
+  {
+    id: SBSP_GLOBAL_ACTIONS.BACK,
+    label: "Back",
+    shortcut: "Alt+Left / Right-click",
+  },
+  {
+    id: SBSP_GLOBAL_ACTIONS.HOME,
+    label: "Home",
+    shortcut: "Alt+H / Middle-click",
+  },
   { id: SBSP_GLOBAL_ACTIONS.RECENTS, label: "Recents", shortcut: "Alt+S" },
-  { id: SBSP_GLOBAL_ACTIONS.NOTIFICATIONS_SHADE, label: "Notifications", shortcut: "Alt+N" },
-  { id: SBSP_GLOBAL_ACTIONS.QUICK_SETTINGS, label: "Quick Settings", shortcut: "Alt+Q" },
-  { id: SBSP_GLOBAL_ACTIONS.POWER_WAKE_OR_LOCK, label: "Power", shortcut: "Alt+P" },
+  {
+    id: SBSP_GLOBAL_ACTIONS.NOTIFICATIONS_SHADE,
+    label: "Notifications",
+    shortcut: "Alt+N",
+  },
+  {
+    id: SBSP_GLOBAL_ACTIONS.QUICK_SETTINGS,
+    label: "Quick Settings",
+    shortcut: "Alt+Q",
+  },
+  {
+    id: SBSP_GLOBAL_ACTIONS.POWER_WAKE_OR_LOCK,
+    label: "Power",
+    shortcut: "Alt+P",
+  },
   { id: SBSP_GLOBAL_ACTIONS.VOLUME_UP, label: "Vol +", shortcut: "Alt+Up" },
   { id: SBSP_GLOBAL_ACTIONS.VOLUME_DOWN, label: "Vol -", shortcut: "Alt+Down" },
   { id: SBSP_GLOBAL_ACTIONS.ROTATE_DEVICE, label: "Rotate", shortcut: "Alt+R" },
@@ -56,10 +88,14 @@ function formatBitrateMbps(bps: number): string {
 function resolveExpectedBackendLabel(device: DeviceProfile): string {
   const details = device.last_capabilities?.features.screen_stream.details;
   const backend = typeof details?.backend === "string" ? details.backend : null;
-  if (backend === "shizuku_scrcpy" || device.last_capabilities?.shizuku_active) {
+  if (
+    backend === "shizuku_scrcpy" ||
+    (device.last_capabilities?.shizuku_active &&
+      device.last_capabilities.shizuku_authorized)
+  ) {
     return "Shizuku (scrcpy)";
   }
-  return "Fallback (MediaProjection)";
+  return backend === "media_projection" ? "Fallback (MediaProjection)" : "Auto";
 }
 
 export function ScreenMirrorPanel({
@@ -68,6 +104,12 @@ export function ScreenMirrorPanel({
   activeSession,
   isRunning,
   busy,
+  awaitingConsent,
+  recovering,
+  inputCapabilities,
+  quality,
+  onApplyQuality,
+  onSendText,
   turnScreenOff,
   telemetry,
   receivedClipboard,
@@ -82,19 +124,64 @@ export function ScreenMirrorPanel({
   onClearError,
 }: ScreenMirrorPanelProps) {
   const [manualClipboard, setManualClipboard] = useState("");
-  const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(null);
+  const [clipboardFeedback, setClipboardFeedback] = useState<string | null>(
+    null,
+  );
   const [launchScreenOff, setLaunchScreenOff] = useState(false);
 
-  const isThisDeviceMirroring = isRunning && activeDeviceId === device.device_id;
+  const [draft, setDraft] = useState(quality);
+  const [backend, setBackend] = useState<StreamBackendPreference>("auto");
+  const [text, setText] = useState("");
+  const isThisDeviceMirroring =
+    isRunning && activeDeviceId === device.device_id;
   const isDeviceConnected = device.connection_state === "connected";
-  const screenCapability = device.last_capabilities?.features.screen_stream ?? null;
+  const screenCapability =
+    device.last_capabilities?.features.screen_stream ?? null;
+  const input = device.last_capabilities?.features.screen_input;
+  const waiting = awaitingConsent && activeDeviceId === device.device_id;
+  const reconnecting = recovering && activeDeviceId === device.device_id;
+  const shizuku = Boolean(
+    device.last_capabilities?.shizuku_active &&
+    device.last_capabilities.shizuku_authorized,
+  );
+  const fallback = isThisDeviceMirroring
+    ? activeSession?.backend === "media_projection"
+    : waiting ||
+      backend === "media_projection" ||
+      (backend === "auto" && !shizuku);
+  const hasInput =
+    isThisDeviceMirroring &&
+    activeSession?.input_enabled &&
+    inputCapabilities !== 0 &&
+    input?.status !== "disabled_by_owner" &&
+    !(fallback && input?.status === "permission_required");
+  const canPower =
+    isThisDeviceMirroring &&
+    !fallback &&
+    (turnScreenOff ||
+      inputCapabilities === null ||
+      (inputCapabilities & 0x20) !== 0);
+  const canClipboard = Boolean(
+    hasInput &&
+    !fallback &&
+    (inputCapabilities === null || (inputCapabilities & 0x10) !== 0),
+  );
+  const codecs = screenCapability?.details.supported_codecs;
+  const hevc =
+    !Array.isArray(codecs) ||
+    codecs.includes("h265") ||
+    activeSession?.codec === "h265";
   const backendLabel =
     telemetry?.backend_mode ??
     (activeSession?.backend === "shizuku_scrcpy"
       ? "Shizuku (scrcpy)"
       : activeSession?.backend === "media_projection"
         ? "Fallback (MediaProjection)"
-        : resolveExpectedBackendLabel(device));
+        : waiting || backend === "media_projection"
+          ? "Fallback (MediaProjection)"
+          : backend === "shizuku_scrcpy"
+            ? "Shizuku (scrcpy)"
+            : resolveExpectedBackendLabel(device));
 
   const handleDesktopClipboardPush = async (pasteImmediately: boolean) => {
     setClipboardFeedback(null);
@@ -126,7 +213,9 @@ export function ScreenMirrorPanel({
     try {
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(receivedClipboard.text);
-        setClipboardFeedback("Copied Android clipboard text to desktop clipboard.");
+        setClipboardFeedback(
+          "Copied Android clipboard text to desktop clipboard.",
+        );
       }
     } catch {
       setClipboardFeedback("Unable to write desktop clipboard automatically.");
@@ -157,25 +246,37 @@ export function ScreenMirrorPanel({
             )}
           </div>
           <p className="text-xs text-slate-400">
-            Dedicated Rust <code>ffmpeg-next</code> + <code>wgpu</code> NV12 native
-            window over SPKI-pinned TLS 1.3 <code>SBSP/1</code> (:8444).
+            Protected apps may appear black. Android keeps secure content
+            private.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {!isThisDeviceMirroring && (
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 select-none">
-              <input
-                type="checkbox"
-                checked={launchScreenOff}
-                onChange={(e) => setLaunchScreenOff(e.target.checked)}
-                className="rounded border-synkro-border bg-synkro-bg text-sky-500 focus:ring-sky-500"
-              />
-              Turn phone screen off on launch
-            </label>
-          )}
+          {!isThisDeviceMirroring &&
+            !waiting &&
+            !reconnecting &&
+            !fallback &&
+            shizuku && (
+              <label className="inline-flex items-center gap-2 text-xs text-slate-300 select-none">
+                <input
+                  type="checkbox"
+                  checked={launchScreenOff}
+                  onChange={(e) => setLaunchScreenOff(e.target.checked)}
+                  className="rounded border-synkro-border bg-synkro-bg text-sky-500 focus:ring-sky-500"
+                />
+                Turn phone screen off on launch
+              </label>
+            )}
 
-          {isThisDeviceMirroring ? (
+          {waiting || reconnecting ? (
+            <button
+              type="button"
+              onClick={onStopMirror}
+              className="rounded-lg border border-rose-500/50 bg-rose-500/15 px-4 py-2 text-xs font-semibold text-rose-200"
+            >
+              {waiting ? "Cancel sharing request" : "Cancel reconnect"}
+            </button>
+          ) : isThisDeviceMirroring ? (
             <button
               type="button"
               disabled={busy}
@@ -187,15 +288,17 @@ export function ScreenMirrorPanel({
           ) : (
             <button
               type="button"
-              disabled={busy || !isDeviceConnected}
+              disabled={
+                busy ||
+                !isDeviceConnected ||
+                screenCapability?.status === "disabled_by_owner" ||
+                (draft.codec === "h265" && !hevc)
+              }
               onClick={() =>
                 onStartMirror(device.device_id, {
-                  preferred_backend: "auto",
-                  codec: "h264",
-                  max_dimension: 1920,
-                  max_fps: 60,
-                  bitrate_bps: 8_000_000,
-                  turn_screen_off: launchScreenOff,
+                  preferred_backend: backend,
+                  ...draft,
+                  turn_screen_off: !fallback && shizuku && launchScreenOff,
                   input_enabled: true,
                   replace_existing: true,
                 })
@@ -212,6 +315,52 @@ export function ScreenMirrorPanel({
           )}
         </div>
       </section>
+
+      {waiting && (
+        <div
+          role="status"
+          className="rounded-lg border border-sky-500/40 bg-sky-500/10 p-4 text-xs text-sky-100"
+        >
+          <strong>Waiting for Android approval</strong>
+          <p className="mt-1">
+            Tap the Synkro screen sharing notification and approve the Android
+            prompt within 60 seconds. Each session requires fresh consent.
+          </p>
+        </div>
+      )}
+
+      <StreamSettings
+        quality={draft}
+        backend={backend}
+        onQuality={setDraft}
+        onBackend={setBackend}
+        active={isThisDeviceMirroring}
+        disabled={busy || reconnecting}
+        hevc={hevc}
+        fallback={fallback}
+        codecChange={
+          isThisDeviceMirroring && draft.codec !== activeSession?.codec
+        }
+        onApply={() => onApplyQuality(draft)}
+      />
+
+      {fallback && !waiting && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          {isThisDeviceMirroring
+            ? "MediaProjection is active."
+            : "MediaProjection requires approval on the phone for each session."}{" "}
+          Screen-off, clipboard sync and raw keyboard keys require Shizuku. Text
+          input is best effort in standard editable fields. Secure and custom
+          views may reject it.
+        </div>
+      )}
+      {isThisDeviceMirroring && !hasInput && (
+        <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          View only. Enable Remote Input in Synkro
+          {fallback ? " and Synkro in Android Accessibility settings" : ""},
+          then relaunch.
+        </div>
+      )}
 
       {!isDeviceConnected && (
         <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
@@ -329,7 +478,12 @@ export function ScreenMirrorPanel({
             <button
               key={action.id}
               type="button"
-              disabled={!isThisDeviceMirroring}
+              disabled={
+                !hasInput ||
+                (fallback &&
+                  (action.id === SBSP_GLOBAL_ACTIONS.POWER_WAKE_OR_LOCK ||
+                    action.id === SBSP_GLOBAL_ACTIONS.ROTATE_DEVICE))
+              }
               title={action.shortcut}
               onClick={() => onGlobalAction(action.id)}
               className="rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50 hover:text-white disabled:opacity-40"
@@ -349,9 +503,9 @@ export function ScreenMirrorPanel({
 
           <button
             type="button"
-            disabled={!isThisDeviceMirroring || busy}
+            disabled={!canPower || busy}
             onClick={onToggleScreenOff}
-            title="Live PATCH turn_screen_off (Alt+O in mirror window)"
+            title="Keep the physical display off while mirroring (Alt+O). Stopping restores the display."
             className={`rounded-lg border px-3 py-1.5 text-xs font-semibold disabled:opacity-40 ${
               turnScreenOff
                 ? "border-indigo-500/60 bg-indigo-500/20 text-indigo-100 hover:bg-indigo-500/30"
@@ -363,63 +517,91 @@ export function ScreenMirrorPanel({
         </div>
       </section>
 
-      {/* Clipboard Sync Bar */}
-      <section className="rounded-xl border border-synkro-border bg-synkro-surface p-4 space-y-3">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-          Bi-Directional Clipboard Sync
-        </h3>
-
-        <div className="flex flex-col sm:flex-row gap-2">
+      {fallback && hasInput && (
+        <section className="rounded-xl border border-synkro-border bg-synkro-surface p-4 flex gap-3">
           <input
             type="text"
-            value={manualClipboard}
-            onChange={(e) => setManualClipboard(e.target.value)}
-            placeholder="Optional text to push (leave empty to read desktop clipboard)"
-            disabled={!isThisDeviceMirroring}
-            className="flex-1 rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+            aria-label="Text for focused Android field"
+            placeholder="Focus an editable field on Android, then type here"
+            className="min-w-0 flex-1 rounded-lg border border-synkro-border bg-synkro-bg px-3 py-2 text-xs"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
           />
           <button
             type="button"
-            disabled={!isThisDeviceMirroring}
-            onClick={() => void handleDesktopClipboardPush(false)}
-            className="rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50 disabled:opacity-40"
+            disabled={!text || new TextEncoder().encode(text).length > 4096}
+            title="Send up to 4096 UTF-8 bytes"
+            onClick={() => onSendText(text)}
+            className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs text-sky-200 disabled:opacity-40"
           >
-            Push Desktop Clipboard
+            Send text
           </button>
-          <button
-            type="button"
-            disabled={!isThisDeviceMirroring}
-            onClick={() => void handleDesktopClipboardPush(true)}
-            className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
-          >
-            Push &amp; Paste
-          </button>
-        </div>
+        </section>
+      )}
+      {!fallback && (
+        <section className="rounded-xl border border-synkro-border bg-synkro-surface p-4 space-y-3">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Bi-Directional Clipboard Sync
+          </h3>
 
-        {clipboardFeedback && (
-          <div className="text-[11px] text-slate-400">{clipboardFeedback}</div>
-        )}
-
-        <div className="rounded-lg border border-synkro-border bg-synkro-bg/70 p-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-              Latest Android Clipboard
-              {receivedClipboard ? ` (seq #${receivedClipboard.sequence})` : ""}
-            </div>
-            <div className="mt-1 truncate text-xs font-mono text-slate-200">
-              {receivedClipboard ? receivedClipboard.text : "No clipboard text received yet."}
-            </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              value={manualClipboard}
+              onChange={(e) => setManualClipboard(e.target.value)}
+              placeholder="Optional text to push (leave empty to read desktop clipboard)"
+              disabled={!canClipboard}
+              className="flex-1 rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:border-sky-500 focus:outline-none disabled:opacity-50"
+            />
+            <button
+              type="button"
+              disabled={!canClipboard}
+              onClick={() => void handleDesktopClipboardPush(false)}
+              className="rounded-lg border border-synkro-border bg-synkro-bg px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/50 disabled:opacity-40"
+            >
+              Push Desktop Clipboard
+            </button>
+            <button
+              type="button"
+              disabled={!canClipboard}
+              onClick={() => void handleDesktopClipboardPush(true)}
+              className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-500/25 disabled:opacity-40"
+            >
+              Push &amp; Paste
+            </button>
           </div>
-          <button
-            type="button"
-            disabled={!receivedClipboard}
-            onClick={() => void handleCopyReceivedClipboard()}
-            className="rounded-md border border-synkro-border bg-synkro-surface px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-sky-500/50 disabled:opacity-40"
-          >
-            Copy
-          </button>
-        </div>
-      </section>
+
+          {clipboardFeedback && (
+            <div className="text-[11px] text-slate-400">
+              {clipboardFeedback}
+            </div>
+          )}
+
+          <div className="rounded-lg border border-synkro-border bg-synkro-bg/70 p-3 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                Latest Android Clipboard
+                {receivedClipboard
+                  ? ` (seq #${receivedClipboard.sequence})`
+                  : ""}
+              </div>
+              <div className="mt-1 truncate text-xs font-mono text-slate-200">
+                {receivedClipboard
+                  ? receivedClipboard.text
+                  : "No clipboard text received yet."}
+              </div>
+            </div>
+            <button
+              type="button"
+              disabled={!receivedClipboard}
+              onClick={() => void handleCopyReceivedClipboard()}
+              className="rounded-md border border-synkro-border bg-synkro-surface px-2.5 py-1 text-xs font-medium text-slate-200 hover:border-sky-500/50 disabled:opacity-40"
+            >
+              Copy
+            </button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

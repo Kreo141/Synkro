@@ -86,6 +86,7 @@ function createMockTransport(overrides: Partial<DesktopTransport> = {}): Desktop
     sendMirrorClipboard: async () => {},
     sendMirrorText: async () => {},
     requestMirrorKeyframe: async () => {},
+    updateMirrorSession: async () => { throw new Error("unused"); },
     setMirrorScreenOff: async () => {
       throw new Error("not mocked");
     },

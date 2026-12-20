@@ -108,6 +108,12 @@ export function App() {
   const mirrorActiveDeviceId = useScreenMirrorStore((s) => s.activeDeviceId);
   const mirrorActiveSession = useScreenMirrorStore((s) => s.activeSession);
   const mirrorIsRunning = useScreenMirrorStore((s) => s.isRunning);
+  const awaitingConsent = useScreenMirrorStore((s) => s.awaitingConsent);
+  const recovering = useScreenMirrorStore((s) => s.recovering);
+  const inputCapabilities = useScreenMirrorStore((s) => s.inputCapabilities);
+  const quality = useScreenMirrorStore((s) => s.quality);
+  const applyQuality = useScreenMirrorStore((s) => s.applyQuality);
+  const sendText = useScreenMirrorStore((s) => s.sendText);
   const mirrorBusy = useScreenMirrorStore((s) => s.busy);
   const mirrorTurnScreenOff = useScreenMirrorStore((s) => s.turnScreenOff);
   const mirrorTelemetry = useScreenMirrorStore((s) => s.telemetry);
@@ -296,14 +302,21 @@ export function App() {
             </div>
           ) : activeModule === SCREEN_CONTROLS_FEATURE_ID ? (
             <ScreenMirrorPanel
+              key={activeDevice.device_id}
+              awaitingConsent={awaitingConsent}
+              recovering={recovering}
+              inputCapabilities={inputCapabilities}
+              quality={quality}
+              onApplyQuality={applyQuality}
+              onSendText={sendText}
               device={activeDevice}
               activeDeviceId={mirrorActiveDeviceId}
-              activeSession={mirrorActiveSession}
+              activeSession={activeDevice.device_id === mirrorActiveDeviceId ? mirrorActiveSession : null}
               isRunning={mirrorIsRunning}
               busy={mirrorBusy}
               turnScreenOff={mirrorTurnScreenOff}
-              telemetry={mirrorTelemetry}
-              receivedClipboard={mirrorReceivedClipboard}
+              telemetry={activeDevice.device_id === mirrorActiveDeviceId ? mirrorTelemetry : null}
+              receivedClipboard={activeDevice.device_id === mirrorActiveDeviceId ? mirrorReceivedClipboard : null}
               statusMessage={mirrorStatusMessage}
               error={mirrorError}
               onStartMirror={(deviceId, req) => {

@@ -22,7 +22,10 @@ use crate::mirror::ipc::{
 };
 use crate::mirror::pipeline::StreamDecodeController;
 use crate::stream::client::{SbspClient, SbspClientConfig, SbspStreamEvent};
-use crate::stream::protocol::{GlobalAction, SbspBackendMode, SetClipboardFrame};
+use crate::stream::protocol::{
+    GlobalAction, InputAckStatus, SbspBackendMode, SetClipboardFrame, INPUT_CAP_DISPLAY_POWER,
+    INPUT_CAP_KEYCODES, INPUT_CAP_TEXT_UTF8,
+};
 use crate::viewport::window::{
     create_mirror_event_loop, run_interactive_mirror_window_with_loop, MirrorUserEvent,
     MirrorWindowInput, SharedMirrorState,
@@ -145,6 +148,7 @@ pub fn run_mirror_child_process() -> i32 {
             turn_screen_off: launch.turn_screen_off,
         },
         resize_generation: 0,
+        text_only: false,
     }));
 
     // Dedicated blocking stdin thread reading MirrorParentCommand lines from parent Tauri
@@ -247,6 +251,8 @@ pub fn run_mirror_child_process() -> i32 {
 
             {
                 let mut st = bg_state.lock().unwrap_or_else(|e| e.into_inner());
+                st.text_only = sh.input_capabilities & INPUT_CAP_TEXT_UTF8 != 0
+                    && sh.input_capabilities & INPUT_CAP_KEYCODES == 0;
                 st.telemetry.width = resolved_w;
                 st.telemetry.height = resolved_h;
                 st.telemetry.rotation_deg = resolved_rot;
@@ -371,19 +377,33 @@ pub fn run_mirror_child_process() -> i32 {
                             Some(SbspStreamEvent::Disconnected { reason }) => {
                                 emit_child_event(
                                     &bg_stdout,
-                                    &MirrorChildEvent::Closed { reason },
+                                    &MirrorChildEvent::ConnectionLost { reason },
                                 );
                                 bg_shutdown.store(true, Ordering::Relaxed);
                                 let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
                             Some(SbspStreamEvent::Closed) | None => {
+                                if !bg_shutdown.load(Ordering::Relaxed) {
+                                    emit_child_event(&bg_stdout, &MirrorChildEvent::ConnectionLost {
+                                        reason: "Stream socket closed.".into(),
+                                    });
+                                }
                                 bg_shutdown.store(true, Ordering::Relaxed);
                                 let _ = bg_proxy.send_event(MirrorUserEvent::Shutdown);
                                 break;
                             }
-                            Some(SbspStreamEvent::VideoConfig(_))
-                            | Some(SbspStreamEvent::InputAck(_)) => {}
+                            Some(SbspStreamEvent::InputAck(ack)) => {
+                                let reason = match ack.status {
+                                    InputAckStatus::Ok => continue,
+                                    InputAckStatus::UnsupportedInFallback => "This action is unavailable in fallback mode.",
+                                    InputAckStatus::InputDisabled => "Remote input is disabled. Check Synkro permissions on the phone.",
+                                    InputAckStatus::InjectFailed => "Android rejected this action. Check the focused view and permissions.",
+                                    InputAckStatus::Unknown(_) => "Unknown input response from Android.",
+                                };
+                                emit_child_event(&bg_stdout, &MirrorChildEvent::ControlError { reason: reason.into() });
+                            }
+                            Some(SbspStreamEvent::VideoConfig(_)) => {}
                         }
                     }
 
@@ -410,7 +430,13 @@ pub fn run_mirror_child_process() -> i32 {
                                 }
                             }
                             MirrorWindowInput::ToggleScreenOff => {
-                                emit_child_event(&bg_stdout, &MirrorChildEvent::ScreenOffToggleRequested);
+                                if sh.input_capabilities & INPUT_CAP_DISPLAY_POWER != 0 && sh.backend_mode == SbspBackendMode::ShizukuScrcpy {
+                                    emit_child_event(&bg_stdout, &MirrorChildEvent::ScreenOffToggleRequested);
+                                } else {
+                                    emit_child_event(&bg_stdout, &MirrorChildEvent::ControlError {
+                                        reason: "Screen-off requires Shizuku display power control.".into(),
+                                    });
+                                }
                             }
                         }
                     }

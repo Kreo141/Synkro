@@ -10,6 +10,7 @@ import {
   type CapabilitiesSnapshot,
   type ClientOs,
   type CreateStreamSessionRequest,
+  type PatchStreamSessionRequest,
   type DeviceStatus,
   type ErrorBody,
   type HealthResponse,
@@ -111,6 +112,9 @@ export interface MirrorTelemetry {
 }
 
 export type MirrorChildEvent =
+  | { kind: "awaiting_consent" }
+  | { kind: "control_error"; reason: string }
+  | { kind: "connection_lost"; reason: string }
   | {
       kind: "connected";
       width: number;
@@ -177,6 +181,7 @@ export interface DesktopTransport {
   sendMirrorClipboard(text: string, pasteImmediately: boolean): Promise<void>;
   sendMirrorText(text: string): Promise<void>;
   requestMirrorKeyframe(): Promise<void>;
+  updateMirrorSession(request: PatchStreamSessionRequest): Promise<StreamSessionResponse>;
   setMirrorScreenOff(turnScreenOff: boolean): Promise<StreamSessionResponse>;
   listenDeviceEvents(
     handler: (envelope: DeviceEventEnvelope) => void,
@@ -374,6 +379,11 @@ class TauriDesktopTransport implements DesktopTransport {
       return;
     }
     await invoke<void>("request_mirror_keyframe");
+  }
+
+  async updateMirrorSession(request: PatchStreamSessionRequest): Promise<StreamSessionResponse> {
+    if (!this.isNativeTauri()) throw new Error("Stream settings require the Tauri runtime.");
+    return invoke<StreamSessionResponse>("update_mirror_session", { request });
   }
 
   async setMirrorScreenOff(

@@ -5,7 +5,7 @@
 
 ---
 
-## 1. Milestone 1 Task Status
+## 1. Milestones 1 and 2 Task Status
 
 | Task | Description | Status | Verification State |
 | :--- | :--- | :--- | :--- |
@@ -17,10 +17,19 @@
 | **C-06** | Spike — Rust `ffmpeg-next` (VA-API / D3D11VA / SW) + `wgpu` NV12 window prototype | **CI Verified (Headless Green; GPU Smoke Harness Ready)** | Passed `rust-headless-tests` (`decoder::` & `viewport::`) and `tauri-desktop-check` (`1817a08`) on Linux & Windows; `native-video` `mirror_spike` ready for manual GPU run. |
 | **IG-1 / I-01** | Live Kotlin `:core-server` ↔ Rust Desktop E2E Integration Test Suite | **CI Verified & Real-Device Signed Off (`1b8cd87`)** | Passed automated live Kotlin↔Rust E2E gate (`integration-m1.yml`) and real-device pairing/status/WS verification. |
 | **C-07** | Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG` & bounded(2) drop-stale video channel | **CI Verified (Green)** | Passed `rust-headless-tests` & live Android 16 Shizuku hardware checkpoint verification. |
-| **C-08** | Wire `SBSP/1` frames into `ffmpeg-next` + `wgpu` isolated `--mirror-session` window with rotation resize, `FLAG_DISCONTINUITY`→`REQUEST_KEYFRAME`, and HUD overlay | **Authored (Pending M2 Checkpoint 2 CI Run)** | Static Rust lexer/crate/feature-gate audit (29 `.rs` files) + Node v26 TS import/syntax checks passed locally; ready for Linux (`ubuntu-24.04` FFmpeg 6.1) + Windows (`windows-latest` LGPL FFmpeg 6.1) CI. |
-| **C-09** | HiDPI pointer/drag/scroll, keyboard (`INPUT_KEY` + UTF-8 `INPUT_TEXT` + `Alt+*` shortcuts), clipboard sync, navigation toolbar, screen-off toggle & `"Remove Local Profile"` | **Authored (Pending M2 Checkpoint 2 CI Run)** | Headless Rust unit tests (`keymap.rs`, `pipeline.rs`, `ipc.rs`, `remove_local_device_profile`) & Vitest Node SSR/store tests (`screen-controls.test.ts`, `devices.test.ts`) ready for CI. |
+| **C-08** | Wire `SBSP/1` frames into `ffmpeg-next` + `wgpu` isolated `--mirror-session` window with rotation resize, `FLAG_DISCONTINUITY`→`REQUEST_KEYFRAME`, and HUD overlay | **Implemented** | Owner validated primary streaming on Infinix X6853 (Android 16) and Linux at baseline `bc4ab29`. Formal latency and IG-2 remain open. |
+| **C-09** | HiDPI pointer/drag/scroll, keyboard (`INPUT_KEY` + UTF-8 `INPUT_TEXT` + `Alt+*` shortcuts), clipboard sync, navigation toolbar, screen-off toggle & `"Remove Local Profile"` | **Implemented** | Automated coverage for keyboard, geometry, clipboard controls and screen power. Physical accuracy and restoration still need IG-2 evidence. |
+| **C-10** | Quality drawer, consent, capability-aware controls and stream recovery | **Implemented, IG-2 pending** | Local Linux checks below. Physical-device acceptance remains open. |
 
 ---
+
+## Milestone 2, Checkpoint 3 (C-10)
+
+- **Quality and power.** The Screen Mirror panel exposes Auto, Shizuku and MediaProjection capture modes. Long-edge limits are 854, 1280, 1920 and 4096 px (native within the v1 ceiling). Select 15, 30 or 60 FPS and 0.5–16 Mbps. Live quality changes and Shizuku display power use authenticated PATCH. The frozen v1 schema permits codec selection only at creation, so H.264 ↔ H.265 explicitly restarts the session and requires fresh consent on MediaProjection.
+- **Consent.** Rust subscribes before POST. For HTTP 202 the UI displays instructions and a cancel button. Rust waits up to 60 seconds for matching `stream.state_changed`, using GET to retrieve the single-use token and reconcile missed events every three seconds. The child receives the token over stdin. Stop, timeout and launch failure trigger best-effort DELETE.
+- **Recovery.** The existing SBSP watchdog requires five seconds without video or pong. A stalled or disconnected Shizuku stream gets at most four automatic reconnect attempts with exponential delays, retaining quality and power settings and declining to replace a different active session. A fallback disconnect prompts a manual restart. Neither a static picture with live pongs nor explicit user stop triggers automatic resets.
+- **Input.** Session state and SBSP capability bits gate controls. Fallback sends printable native keystrokes as UTF-8 and provides a Send text field. Negative input acknowledgements surface in the panel. Secure or custom fields may reject input. Screen-off, clipboard sync, raw keys, power and rotation actions require Shizuku.
+- **Local automated checks.** Linux passed 57 Rust headless tests including loopback TLS, consent filtering, cancellation and fallback key mapping. The live Kotlin test is opt-in and excluded from that count. TypeScript, 21 Vitest tests and Vite production build passed with pnpm and the existing dependencies. `cargo check --features native-video` passed using temporary Ubuntu FFmpeg 6.1 development headers and Clang 19 libraries. This checks compilation only. Physical capture, GPU display, timings and stability await IG-2.
 
 ## 2. Implemented Architecture & File Inventory
 

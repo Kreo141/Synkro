@@ -174,6 +174,7 @@ pub struct SharedMirrorState {
     pub device_name: String,
     pub telemetry: MirrorTelemetry,
     pub resize_generation: u64,
+    pub text_only: bool,
 }
 
 struct InteractiveMirrorApp {
@@ -478,7 +479,8 @@ impl ApplicationHandler<MirrorUserEvent> for InteractiveMirrorApp {
                 self.modifiers = mods.state();
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                match map_winit_key_event(&event, self.modifiers) {
+                let text_only = self.shared_state.lock().unwrap_or_else(|e| e.into_inner()).text_only;
+                match map_winit_key_event(&event, self.modifiers, text_only) {
                     MappedKeyAction::GlobalAction(action) => {
                         let _ = self.input_tx.send(MirrorWindowInput::Uplink(
                             SbspUplinkFrame::InputGlobalAction(action),

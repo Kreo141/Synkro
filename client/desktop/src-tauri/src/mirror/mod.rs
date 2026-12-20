@@ -9,6 +9,7 @@
 
 #[cfg(feature = "native-video")]
 pub mod child;
+mod consent;
 pub mod ipc;
 pub mod pipeline;
 
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{broadcast, Mutex, RwLock};
+use tokio::sync::{broadcast, watch, Mutex, RwLock};
 use tracing::{info, warn};
 
 use crate::auth::keystore::CredentialStore;
@@ -68,11 +69,11 @@ struct ActiveMirrorHandle {
 #[async_trait::async_trait]
 trait MirrorRestCleanup: Send + Sync {
     async fn delete_session(&self, http: &SynkroHttpClient, session_id: &str);
-    async fn patch_screen_off(
+    async fn patch_session(
         &self,
         http: &SynkroHttpClient,
         session_id: &str,
-        turn_screen_off: bool,
+        req: PatchStreamSessionRequest,
     ) -> Result<StreamSessionResponse, SynkroClientError>;
 }
 
@@ -96,17 +97,13 @@ impl<S: CredentialStore + 'static> MirrorRestCleanup for AuthMirrorCleanup<S> {
         }
     }
 
-    async fn patch_screen_off(
+    async fn patch_session(
         &self,
         http: &SynkroHttpClient,
         session_id: &str,
-        turn_screen_off: bool,
+        req: PatchStreamSessionRequest,
     ) -> Result<StreamSessionResponse, SynkroClientError> {
         let sid = session_id.to_owned();
-        let req = PatchStreamSessionRequest {
-            turn_screen_off: Some(turn_screen_off),
-            ..Default::default()
-        };
         self.auth
             .execute_with_auth(|token| {
                 let s = sid.clone();
@@ -120,6 +117,8 @@ impl<S: CredentialStore + 'static> MirrorRestCleanup for AuthMirrorCleanup<S> {
 /// Manages the lifecycle of the active native `--mirror-session` child process.
 #[derive(Clone)]
 pub struct MirrorSessionManager {
+    lifecycle: Arc<Mutex<()>>,
+    cancel_consent: watch::Sender<()>,
     active: Arc<RwLock<Option<ActiveMirrorHandle>>>,
     event_tx: broadcast::Sender<MirrorEventEnvelope>,
 }
@@ -135,6 +134,8 @@ impl MirrorSessionManager {
     pub fn new() -> Self {
         let (event_tx, _) = broadcast::channel(128);
         Self {
+            lifecycle: Arc::new(Mutex::new(())),
+            cancel_consent: watch::channel(()).0,
             active: Arc::new(RwLock::new(None)),
             event_tx,
         }
@@ -161,6 +162,7 @@ impl MirrorSessionManager {
         http: Arc<SynkroHttpClient>,
         auth: Arc<AuthManager<SynkroHttpClient, S>>,
         req: CreateStreamSessionRequest,
+        events: broadcast::Receiver<crate::sync::DeviceEventEnvelope>,
     ) -> Result<MirrorStartResult, SynkroClientError> {
         if !cfg!(feature = "native-video") {
             return Err(SynkroClientError::Auth(
@@ -169,7 +171,10 @@ impl MirrorSessionManager {
         }
 
         // Stop any existing mirror session cleanly before launching a new one
-        let _ = self.stop_mirror_session().await;
+        self.cancel_consent.send_replace(());
+        let _operation = self.lifecycle.lock().await;
+        let cancel = self.cancel_consent.subscribe();
+        self.stop_active().await?;
 
         let session = auth
             .execute_with_auth(|token| {
@@ -179,18 +184,62 @@ impl MirrorSessionManager {
             })
             .await?;
 
-        if session.state == StreamState::AwaitingDeviceConsent || session.stream_token.is_none() {
-            return Ok(MirrorStartResult {
-                session,
-                launched: false,
-                message: "Android device is awaiting MediaProjection consent approval (handled in Task C-10).".into(),
-            });
-        }
+        let sid = session.session_id.clone();
+        let cleanup: Arc<dyn MirrorRestCleanup + Send + Sync> = Arc::new(AuthMirrorCleanup {
+            auth: Arc::clone(&auth),
+        });
 
-        let stream_token = session
-            .stream_token
-            .clone()
-            .ok_or_else(|| SynkroClientError::Auth("missing stream_token from server".into()))?;
+        let result = async {
+            let session = if session.state == StreamState::AwaitingDeviceConsent {
+                let _ = self.event_tx.send(MirrorEventEnvelope {
+                    device_id: device_id.clone(),
+                    session_id: sid.clone(),
+                    event: MirrorChildEvent::AwaitingConsent,
+                });
+                consent::wait_for_consent(&device_id, &sid, events, cancel, || {
+                    auth.execute_with_auth(|token| {
+                        let http = Arc::clone(&http);
+                        let sid = sid.clone();
+                        async move { http.get_stream_session(&token, &sid).await }
+                    })
+                })
+                .await?
+            } else {
+                session
+            };
+            self.launch(
+                device_id,
+                device_name,
+                Arc::clone(&http),
+                Arc::clone(&cleanup),
+                session,
+            )
+            .await
+        }
+        .await;
+        if result.is_err() {
+            cleanup.delete_session(&http, &sid).await;
+        }
+        result
+    }
+
+    async fn launch(
+        &self,
+        device_id: String,
+        device_name: String,
+        http: Arc<SynkroHttpClient>,
+        cleanup: Arc<dyn MirrorRestCleanup + Send + Sync>,
+        mut session: StreamSessionResponse,
+    ) -> Result<MirrorStartResult, SynkroClientError> {
+        if session.state != StreamState::Ready || !session.is_supported_sbsp_protocol() {
+            return Err(SynkroClientError::Auth(
+                "Screen sharing is no longer ready. Start a new session.".into(),
+            ));
+        }
+        // The single-use token must never reach the WebView.
+        let stream_token = session.stream_token.take().ok_or_else(|| {
+            SynkroClientError::Auth("Missing or expired screen sharing token.".into())
+        })?;
 
         let launch_cfg = MirrorLaunchConfig {
             host: http.endpoint().host.clone(),
@@ -233,16 +282,15 @@ impl MirrorSessionManager {
         stdin
             .write_all(format!("{launch_line}\n").as_bytes())
             .await
-            .map_err(|e| SynkroClientError::Transport(format!("write mirror config failed: {e}")))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|e| SynkroClientError::Transport(format!("flush mirror config failed: {e}")))?;
+            .map_err(|e| {
+                SynkroClientError::Transport(format!("write mirror config failed: {e}"))
+            })?;
+        stdin.flush().await.map_err(|e| {
+            SynkroClientError::Transport(format!("flush mirror config failed: {e}"))
+        })?;
 
         let stdin_arc = Arc::new(Mutex::new(stdin));
         let child_arc = Arc::new(Mutex::new(child));
-        let cleanup: Arc<dyn MirrorRestCleanup + Send + Sync> =
-            Arc::new(AuthMirrorCleanup { auth });
 
         let session_id = session.session_id.clone();
         {
@@ -279,16 +327,33 @@ impl MirrorSessionManager {
                                 }
                             }
                         } else if matches!(ev, MirrorChildEvent::ScreenOffToggleRequested) {
+                            let _operation = manager_clone.lifecycle.lock().await;
                             let next_off = {
                                 manager_clone
                                     .active
                                     .read()
                                     .await
                                     .as_ref()
+                                    .filter(|a| a.session_id == sid_clone)
                                     .map(|a| !a.turn_screen_off)
-                                    .unwrap_or(false)
                             };
-                            let _ = manager_clone.set_screen_off(next_off).await;
+                            let Some(next_off) = next_off else { continue };
+                            if let Err(err) = manager_clone
+                                .patch_session(PatchStreamSessionRequest {
+                                    turn_screen_off: Some(next_off),
+                                    ..Default::default()
+                                })
+                                .await
+                            {
+                                let _ = manager_clone.event_tx.send(MirrorEventEnvelope {
+                                    device_id: dev_id_clone.clone(),
+                                    session_id: sid_clone.clone(),
+                                    event: MirrorChildEvent::ControlError {
+                                        reason: err.to_string(),
+                                    },
+                                });
+                            }
+                            continue;
                         }
                         let _ = manager_clone.event_tx.send(MirrorEventEnvelope {
                             device_id: dev_id_clone.clone(),
@@ -306,10 +371,7 @@ impl MirrorSessionManager {
             let _ = child_arc.lock().await.wait().await;
             let removed = {
                 let mut guard = manager_clone.active.write().await;
-                if guard
-                    .as_ref()
-                    .is_some_and(|a| a.session_id == sid_clone)
-                {
+                if guard.as_ref().is_some_and(|a| a.session_id == sid_clone) {
                     guard.take()
                 } else {
                     None
@@ -354,11 +416,12 @@ impl MirrorSessionManager {
         guard
             .write_all(format!("{line}\n").as_bytes())
             .await
-            .map_err(|e| SynkroClientError::Transport(format!("write mirror command failed: {e}")))?;
-        guard
-            .flush()
-            .await
-            .map_err(|e| SynkroClientError::Transport(format!("flush mirror command failed: {e}")))?;
+            .map_err(|e| {
+                SynkroClientError::Transport(format!("write mirror command failed: {e}"))
+            })?;
+        guard.flush().await.map_err(|e| {
+            SynkroClientError::Transport(format!("flush mirror command failed: {e}"))
+        })?;
         Ok(())
     }
 
@@ -394,6 +457,25 @@ impl MirrorSessionManager {
         &self,
         turn_screen_off: bool,
     ) -> Result<StreamSessionResponse, SynkroClientError> {
+        self.update_session(PatchStreamSessionRequest {
+            turn_screen_off: Some(turn_screen_off),
+            ..Default::default()
+        })
+        .await
+    }
+
+    pub async fn update_session(
+        &self,
+        req: PatchStreamSessionRequest,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
+        let _operation = self.lifecycle.lock().await;
+        self.patch_session(req).await
+    }
+
+    async fn patch_session(
+        &self,
+        req: PatchStreamSessionRequest,
+    ) -> Result<StreamSessionResponse, SynkroClientError> {
         let (http, cleanup, session_id) = {
             let guard = self.active.read().await;
             let Some(handle) = guard.as_ref() else {
@@ -406,9 +488,9 @@ impl MirrorSessionManager {
             )
         };
 
-        let updated = cleanup
-            .patch_screen_off(&http, &session_id, turn_screen_off)
-            .await?;
+        let mut updated = cleanup.patch_session(&http, &session_id, req).await?;
+        updated.stream_token = None;
+        let turn_screen_off = updated.turn_screen_off;
 
         if let Some(handle) = self.active.write().await.as_mut() {
             if handle.session_id == session_id {
@@ -426,6 +508,12 @@ impl MirrorSessionManager {
 
     /// Stops the active native mirror child and guarantees `DELETE /api/v1/stream/sessions/{sessionId}`.
     pub async fn stop_mirror_session(&self) -> Result<(), SynkroClientError> {
+        self.cancel_consent.send_replace(());
+        let _operation = self.lifecycle.lock().await;
+        self.stop_active().await
+    }
+
+    async fn stop_active(&self) -> Result<(), SynkroClientError> {
         let handle = self.active.write().await.take();
         let Some(handle) = handle else {
             return Ok(());

@@ -320,10 +320,36 @@ fn truncate_utf8_bytes(s: &str, max_bytes: usize) -> &str {
     &s[..end]
 }
 
+/// Accessibility has no raw key injection. Send printable text once on press,
+/// retaining the existing shortcut and unsupported-key feedback paths.
+#[cfg(any(test, feature = "native-video"))]
+fn fallback_printable(
+    key: &LogicalKeyInput,
+    text: Option<&str>,
+    pressed: bool,
+    mods: KeyModifiers,
+) -> Option<MappedKeyAction> {
+    if mods.has_command_modifier() {
+        return None;
+    }
+    let character = match key {
+        LogicalKeyInput::Character(s) => text.unwrap_or(s.as_str()),
+        LogicalKeyInput::Space => " ",
+        _ => return None,
+    };
+    if !pressed || character.is_empty() || character.chars().any(char::is_control) {
+        return Some(MappedKeyAction::Ignore);
+    }
+    Some(MappedKeyAction::InputText(
+        truncate_utf8_bytes(character, SBSP_MAX_INPUT_TEXT_BYTES).to_owned(),
+    ))
+}
+
 #[cfg(feature = "native-video")]
 pub fn map_winit_key_event(
     event: &winit::event::KeyEvent,
     mods: winit::keyboard::ModifiersState,
+    text_only: bool,
 ) -> MappedKeyAction {
     use winit::event::ElementState;
     use winit::keyboard::{Key, NamedKey};
@@ -366,6 +392,16 @@ pub fn map_winit_key_event(
         meta: mods.super_key(),
     };
 
+    if text_only {
+        if let Some(action) = fallback_printable(
+            &logical,
+            event.text.as_deref(),
+            event.state == ElementState::Pressed,
+            key_mods,
+        ) {
+            return action;
+        }
+    }
     map_key_event(
         &logical,
         event.text.as_deref(),
@@ -378,6 +414,22 @@ pub fn map_winit_key_event(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_types_once_and_preserves_shortcuts() {
+        let letter = LogicalKeyInput::Character("h".into());
+        let plain = KeyModifiers::default();
+        assert_eq!(
+            fallback_printable(&letter, Some("H"), true, plain),
+            Some(MappedKeyAction::InputText("H".into()))
+        );
+        assert_eq!(
+            fallback_printable(&letter, None, false, plain),
+            Some(MappedKeyAction::Ignore)
+        );
+        assert!(fallback_printable(&letter, Some("h"), true, KeyModifiers { alt: true, ..plain }).is_none());
+        assert!(fallback_printable(&LogicalKeyInput::Enter, Some("\r"), true, plain).is_none());
+    }
 
     #[test]
     fn maps_ascii_keys_modifiers_and_ctrl_shortcuts() {

@@ -293,7 +293,7 @@ impl DesktopAppState {
             .map(|p| p.device_name)
             .unwrap_or_else(|| device_id.to_owned());
         self.mirror
-            .start_mirror_session(device_id.to_owned(), device_name, http, auth, req)
+            .start_mirror_session(device_id.to_owned(), device_name, http, auth, req, self.sync.subscribe())
             .await
     }
 
@@ -552,6 +552,15 @@ async fn request_mirror_keyframe(state: tauri::State<'_, DesktopAppState>) -> Re
 
 #[cfg(feature = "desktop-shell")]
 #[tauri::command]
+async fn update_mirror_session(
+    state: tauri::State<'_, DesktopAppState>,
+    request: crate::contracts::PatchStreamSessionRequest,
+) -> Result<StreamSessionResponse, String> {
+    state.mirror.update_session(request).await.map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
 async fn set_mirror_screen_off(
     state: tauri::State<'_, DesktopAppState>,
     turn_screen_off: bool,
@@ -602,6 +611,7 @@ pub fn run() {
             send_mirror_text,
             request_mirror_keyframe,
             set_mirror_screen_off,
+            update_mirror_session,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Synkro Desktop Tauri application");

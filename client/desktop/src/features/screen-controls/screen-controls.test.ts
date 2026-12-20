@@ -1,6 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { StreamSessionResponse } from "../../contracts/v1.ts";
 import type {
   DesktopTransport,
@@ -10,6 +10,7 @@ import type {
 import { ScreenMirrorPanel } from "./ScreenMirrorPanel.tsx";
 import {
   SBSP_GLOBAL_ACTIONS,
+  DEFAULT_QUALITY,
   createScreenMirrorStore,
 } from "./store.ts";
 
@@ -86,6 +87,9 @@ function createMirrorMockTransport(
     sendMirrorClipboard: async () => {},
     sendMirrorText: async () => {},
     requestMirrorKeyframe: async () => {},
+    updateMirrorSession: async () => {
+      throw new Error("unused");
+    },
     setMirrorScreenOff: async (turnScreenOff) => ({
       ...SAMPLE_SESSION,
       turn_screen_off: turnScreenOff,
@@ -194,6 +198,12 @@ describe("ScreenMirrorPanel SSR rendering (Node environment)", () => {
         activeSession: { ...SAMPLE_SESSION, turn_screen_off: true },
         isRunning: true,
         busy: false,
+        awaitingConsent: false,
+        recovering: false,
+        inputCapabilities: null,
+        quality: DEFAULT_QUALITY,
+        onApplyQuality: () => {},
+        onSendText: () => {},
         turnScreenOff: true,
         telemetry,
         receivedClipboard: {
@@ -238,6 +248,12 @@ describe("ScreenMirrorPanel SSR rendering (Node environment)", () => {
         activeSession: null,
         isRunning: false,
         busy: false,
+        awaitingConsent: false,
+        recovering: false,
+        inputCapabilities: null,
+        quality: DEFAULT_QUALITY,
+        onApplyQuality: () => {},
+        onSendText: () => {},
         turnScreenOff: false,
         telemetry: null,
         receivedClipboard: null,
@@ -256,5 +272,166 @@ describe("ScreenMirrorPanel SSR rendering (Node environment)", () => {
     expect(html).toContain("Launch Native Mirror");
     expect(html).toContain("disabled");
     expect(html).toContain("Connect WSS");
+  });
+});
+
+describe("C-10 stream settings, consent and recovery", () => {
+  const deviceId = SAMPLE_DEVICE.device_id;
+  const envelope = {
+    device_id: deviceId,
+    session_id: SAMPLE_SESSION.session_id,
+  };
+
+  it("patches quality only, restarting with explicit backend for a codec change", async () => {
+    const patch = vi.fn(async () => ({ ...SAMPLE_SESSION, max_fps: 30 }));
+    const launch = vi.fn(async () => ({
+      session: SAMPLE_SESSION,
+      launched: true,
+      message: "Ready",
+    }));
+    const transport = createMirrorMockTransport({
+      startMirrorSession: launch,
+      updateMirrorSession: patch,
+    });
+    const store = createScreenMirrorStore(() => transport);
+    await store.getState().startMirror(deviceId, DEFAULT_QUALITY);
+    const quality = { ...DEFAULT_QUALITY, max_fps: 30 };
+    await store.getState().applyQuality(quality);
+    expect(patch).toHaveBeenCalledWith({
+      max_dimension: 1920,
+      max_fps: 30,
+      bitrate_bps: 8_000_000,
+    });
+    expect(store.getState().activeSession?.max_fps).toBe(30);
+    await store.getState().applyQuality({ ...quality, codec: "h265" });
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(launch).toHaveBeenLastCalledWith(
+      deviceId,
+      expect.objectContaining({
+        codec: "h265",
+        preferred_backend: "shizuku_scrcpy",
+        replace_existing: true,
+      }),
+    );
+  });
+
+  it("cancels consent without allowing late approval to reopen the mirror", async () => {
+    let finish!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const stop = vi.fn(async () => {});
+    const transport = createMirrorMockTransport({
+      stopMirrorSession: stop,
+      startMirrorSession: async () => {
+        await wait;
+        return { session: SAMPLE_SESSION, launched: true, message: "Ready" };
+      },
+    });
+    const store = createScreenMirrorStore(() => transport);
+    const launching = store.getState().startMirror(deviceId);
+    store
+      .getState()
+      .handleMirrorEvent({ ...envelope, event: { kind: "awaiting_consent" } });
+    expect(store.getState().awaitingConsent).toBe(true);
+    await store.getState().stopMirror();
+    finish();
+    await launching;
+    expect(stop).toHaveBeenCalledOnce();
+    expect(store.getState().isRunning).toBe(false);
+    expect(store.getState().awaitingConsent).toBe(false);
+  });
+
+  it("recovers only matching stalled streams and cancels queued retries", async () => {
+    vi.useFakeTimers();
+    try {
+      const launch = vi.fn(async () => ({
+        session: SAMPLE_SESSION,
+        launched: true,
+        message: "Ready",
+      }));
+      const store = createScreenMirrorStore(() =>
+        createMirrorMockTransport({ startMirrorSession: launch }),
+      );
+      await store.getState().startMirror(deviceId, DEFAULT_QUALITY);
+      const event = { kind: "stalled", silent_for_ms: 5001 } as const;
+      store
+        .getState()
+        .handleMirrorEvent({ ...envelope, event, session_id: "old" });
+      expect(store.getState().recovering).toBe(false);
+      store.getState().handleMirrorEvent({ ...envelope, event });
+      store
+        .getState()
+        .handleMirrorEvent({
+          ...envelope,
+          event: { kind: "closed", reason: "process_exited" },
+        });
+      expect(store.getState().recovering).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(launch).toHaveBeenCalledTimes(2);
+      expect(launch).toHaveBeenLastCalledWith(
+        deviceId,
+        expect.objectContaining({
+          ...DEFAULT_QUALITY,
+          preferred_backend: "shizuku_scrcpy",
+          replace_existing: false,
+        }),
+      );
+      store.getState().handleMirrorEvent({ ...envelope, event });
+      await store.getState().stopMirror();
+      await vi.runAllTimersAsync();
+      expect(launch).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("requires fresh consent after fallback disconnect and blocks power controls", async () => {
+    const session = {
+      ...SAMPLE_SESSION,
+      backend: "media_projection" as const,
+      input_enabled: false,
+    };
+    const power = vi.fn(async () => session);
+    const store = createScreenMirrorStore(() =>
+      createMirrorMockTransport({
+        startMirrorSession: async () => ({
+          session,
+          launched: true,
+          message: "Ready",
+        }),
+        setMirrorScreenOff: power,
+      }),
+    );
+    await store.getState().startMirror(deviceId);
+    await store.getState().toggleScreenOff();
+    expect(power).not.toHaveBeenCalled();
+    const html = renderToStaticMarkup(
+      React.createElement(ScreenMirrorPanel, {
+        ...store.getState(),
+        device: SAMPLE_DEVICE,
+        onStartMirror: () => {},
+        onStopMirror: () => {},
+        onGlobalAction: () => {},
+        onPushClipboard: () => {},
+        onRequestKeyframe: () => {},
+        onToggleScreenOff: () => {},
+        onClearError: () => {},
+        onSendText: () => {},
+        onApplyQuality: () => {},
+      }),
+    );
+    expect(html).toContain("View only");
+    expect(html).toContain("Stream settings");
+    expect(html).toContain("H.265");
+    expect(html).not.toContain("Push Desktop Clipboard");
+    store
+      .getState()
+      .handleMirrorEvent({
+        ...envelope,
+        event: { kind: "connection_lost", reason: "EOF" },
+      });
+    expect(store.getState().recovering).toBe(false);
+    expect(store.getState().error).toContain("approve a new session");
   });
 });

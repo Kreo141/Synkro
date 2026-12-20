@@ -67,6 +67,9 @@ pub struct MirrorTelemetry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MirrorChildEvent {
+    AwaitingConsent,
+    ControlError { reason: String },
+    ConnectionLost { reason: String },
     Connected {
         width: u32,
         height: u32,
