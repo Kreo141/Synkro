@@ -136,6 +136,8 @@ Each task is sized for a single focused agent session (**XS**: 1 file, **S**: 1�
 
 ## Milestone 2: Remote Screen Streaming & Control (Primary MVP)
 
+**Checkpoint 3 implemented, IG-2 open.** S-07–S-09 and C-07–C-09 provided the primary pipeline. The owner confirmed smooth primary streaming at `bc4ab29` on an Infinix X6853 (Android 16) with Linux. S-10, S-11 and C-10 add the fallback and control paths. See [Android](../server/android/IMPLEMENTATION.md) and [desktop](../client/desktop/IMPLEMENTATION.md) for verification and limitations.
+
 ### Android Server Track
 - **Task S-07 (M):** Implement `SBSP/1` TLS `:8444` framed server, single-use `stream_token` handshake, congestion frame-dropper, and `/api/v1/stream/sessions` REST lifecycle. *(Deps: S-05, S-06)*
 - **Task S-08 (M):** Implement `ShizukuScrcpyAdapter` — extract SHA-256-verified pinned `scrcpy-server` 3.x JAR, launch via Shizuku `UserService`, bridge video + control abstract sockets to `SBSP/1`, handle rotation and dynamic `PATCH` reconfiguration. *(Deps: S-07)*
@@ -144,12 +146,13 @@ Each task is sized for a single focused agent session (**XS**: 1 file, **S**: 1�
 - **Task S-11 (M):** Implement `SynkroAccessibilityService` fallback input (`dispatchGesture`, `performGlobalAction`, best-effort `ACTION_SET_TEXT`) with minimal event mask and clean capability flags (`can_inject_keycodes: false`). *(Deps: S-10)*
 
 ### Desktop Client Track
-- **Task C-07 (M):** Implement Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG`, and `VIDEO_CONFIG` / `VIDEO_FRAME` demuxing with bounded(2) drop-stale channel. *(Deps: C-04, C-06)*
+- **Task C-07 (M):** Implement Rust `SBSP/1` TLS `:8444` client framer, handshake, `KEEPALIVE_PING`/`PONG`, and `VIDEO_CONFIG` / `VIDEO_FRAME` demuxing with bounded drop-stale channel (8-frame burst buffer after latency tuning). *(Deps: C-04, C-06)*
 - **Task C-08 (M):** Wire `SBSP/1` frames into `ffmpeg-next` + `wgpu` mirror window with live rotation/aspect-ratio resize, `FLAG_DISCONTINUITY` → `REQUEST_KEYFRAME` recovery, and HUD overlay (FPS, RTT, decoder HW/SW badge, backend mode). *(Deps: C-07)*
 - **Task C-09 (M):** Implement HiDPI pointer-to-device coordinate transform, mouse/touch drag, wheel `INPUT_SCROLL`, keyboard mapping (`INPUT_KEY` + UTF-8 `INPUT_TEXT`), clipboard sync, and navigation toolbar (`INPUT_GLOBAL_ACTION`). *(Deps: C-08)*
-- **Task C-10 (S):** Implement Desktop stream quality settings drawer (resolution/FPS/bitrate/codec `PATCH`, screen-off toggle, automatic stall recovery & Fallback consent waiting UI). *(Deps: C-08, C-05)*
+- **Task C-10 (S):** Implement Desktop stream quality settings drawer (resolution/FPS/bitrate `PATCH`, codec via new session, screen-off toggle, automatic stall recovery & Fallback consent waiting UI). *(Deps: C-08, C-05)*
 
-### Checkpoint IG-2: Milestone 2 Integration Gate (MVP Complete!)
+### Checkpoint IG-2: Milestone 2 Integration Gate (pending hardware evidence)
+- [x] Add synthetic Kotlin ↔ Rust stream protocol coverage and [physical verification runbook](IG2_VERIFICATION_RUNBOOK.md).
 - [ ] **Task I-02:** End-to-end screen streaming & control test suite covering Shizuku mode, Fallback mode, rotation, dynamic quality change, `FLAG_SECURE` app test, Xiaomi/Pixel/Samsung input verification, and 60-minute continuous stream soak test (glass-to-glass ≤ 80 ms on P2P).
 
 ---

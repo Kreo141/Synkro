@@ -20,19 +20,20 @@ flowchart LR
 
 ## Milestone Breakdown & Exit Gates
 
-### Milestone 0 — Architecture Approval & Contract Freeze *(Current Gate)*
+### Milestone 0 — Architecture Approval & Contract Freeze *(Complete)*
 - **Goal:** Owner reviews and approves ADRs (`DECISIONS.md`), tech stack, and `shared/` contracts (`v1.0.0`).
 - **Deliverables:** Approved `docs/*`, `shared/*`, `management/*`; Git tag `contracts-v1.0.0`.
 - **Exit Gate:** All pending ADRs marked `Accepted`; zero unresolved schema lint warnings; Server and Client agents unlocked for Phase 3.
 
-### Milestone 1 — Foundation, Security, Tailscale Connectivity & Risk Spikes
+### Milestone 1 — Foundation, Security, Tailscale Connectivity & Risk Spikes *(Complete)*
 - **Goal:** Establish independent Android & Desktop project scaffolds, TLS 1.3 SPKI certificate pinning, out-of-band pairing, JWT/Ed25519 auth, WebSocket reconnect/replay bus, AND complete the fail-fast technical spikes (Shizuku + `scrcpy-server` 3.x bridge on Android 14/15; Rust `ffmpeg-next` + `wgpu` VA-API/D3D11VA decode on Linux/Windows).
 - **Parallelism:** Server tasks `S-01..S-06` and Client tasks `C-01..C-06` run completely in parallel against mock contracts, converging at **Integration Gate IG-1**.
 - **Exit Gate (IG-1):** Desktop pairs with Android over Tailscale via QR/code, pins SPKI fingerprint, maintains WSS heartbeat across Wi-Fi ↔ 5G switch, and passes automated Auth + Health + Capabilities contract tests.
 
-### Milestone 2 — Remote Screen Streaming & Input Control (Primary MVP)
-- **Goal:** Deliver end-to-end real-time screen mirroring and remote touch/mouse/keyboard/clipboard control over `SBSP/1` (`:8444`) in both **Shizuku + `scrcpy-server` 3.x (Primary)** and **`MediaProjection` + `AccessibilityService` (Fallback)** modes.
-- **Parallelism:** Server `S-07..S-11` and Client `C-07..C-11` run in parallel using synthetic H.264 test vectors and `SBSP/1` protocol simulators, converging at **Integration Gate IG-2**.
+### Milestone 2 — Remote Screen Streaming & Input Control (Primary MVP) *(Checkpoint 3, IG-2 open)*
+- **Progress:** S-07–S-11 and C-07–C-10 implemented. The owner validated primary streaming on Infinix X6853 / Android 16 and Linux at `bc4ab29`. Complete the [IG-2 runbook](IG2_VERIFICATION_RUNBOOK.md) and obtain owner confirmation before starting Milestone 3.
+- **Goal:** Deliver real-time mirroring over `SBSP/1` (`:8444`). Shizuku and scrcpy provide full input and clipboard sync. MediaProjection requires local approval and supports optional Accessibility gestures, navigation and best-effort text.
+- **Parallelism:** Server `S-07..S-11` and Client `C-07..C-10` run in parallel using synthetic H.264 test vectors and `SBSP/1` protocol simulators, converging at **Integration Gate IG-2**.
 - **Exit Gate (IG-2):** Glass-to-glass latency ≤ 80 ms on LAN/P2P, rotation & dynamic quality `PATCH` work cleanly, input coordinates accurate within ±2 px, `FLAG_SECURE` & Fallback consent UX verified, 60-minute continuous stream shows zero memory leak.
 
 ### Milestone 3 — Notifications, Battery Protection & Connectivity Resilience
