@@ -1,6 +1,6 @@
 # IG-2 physical verification · Milestone 2
 
-**Status — open.** The owner reported good Shizuku streaming at `bc4ab29` on an Infinix X6853, Android 16, with Linux. That is the primary experience baseline. All checks below are pending for the checkpoint build. Record evidence separately for each backend. Do not start Milestone 3 until the owner confirms the gate.
+**Status — proceeding to Milestone 3 (owner-approved).** The owner confirmed smooth Shizuku streaming at `bc4ab29` and MediaProjection consent + live video at `6edc360` on an Infinix X6853 (Android 16) with Linux, and approved proceeding into Milestone 3. Remaining full-matrix checks below (multi-OEM Pixel/Samsung/Xiaomi matrix, 60-minute soak, and 240 FPS glass-to-glass camera timing) remain unexecuted and deferred to Milestone 6 (`I-07`/`I-08`).
 
 ## 1. Prepare a matched pair
 

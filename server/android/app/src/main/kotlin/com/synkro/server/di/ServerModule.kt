@@ -25,8 +25,11 @@ import com.synkro.server.core.server.auth.PairingService
 import com.synkro.server.core.server.auth.RefreshTokenRepository
 import com.synkro.server.core.server.auth.TokenService
 import com.synkro.server.core.server.contract.ContractConstants
+import com.synkro.server.core.server.http.BatteryController
 import com.synkro.server.core.server.http.CapabilitiesProvider
+import com.synkro.server.core.server.http.ConnectivityController
 import com.synkro.server.core.server.http.DeviceStatusProvider
+import com.synkro.server.core.server.http.NotificationsController
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.http.SynkroServerDependencies
@@ -36,6 +39,21 @@ import com.synkro.server.core.server.stream.StreamPolicyProvider
 import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.tls.TlsCertificateProvider
 import com.synkro.server.core.server.ws.WsSessionRegistry
+import com.synkro.server.feature.battery.AndroidBatteryLocalNotifier
+import com.synkro.server.feature.battery.BatteryConfigStore
+import com.synkro.server.feature.battery.BatteryLocalNotifier
+import com.synkro.server.feature.battery.BatteryMonitorEngine
+import com.synkro.server.feature.battery.BatteryPowerSaveHooks
+import com.synkro.server.feature.battery.BatteryReceiver
+import com.synkro.server.feature.battery.SharedPrefsBatteryConfigStore
+import com.synkro.server.feature.connectivity.ConnectivityEngine
+import com.synkro.server.feature.connectivity.ConnectivityMonitor
+import com.synkro.server.feature.connectivity.RadioCommandExecutor
+import com.synkro.server.feature.connectivity.ShizukuRadioCommandExecutor
+import com.synkro.server.feature.notifications.AndroidAppIconLoader
+import com.synkro.server.feature.notifications.AppIconCache
+import com.synkro.server.feature.notifications.NotificationMirrorEngine
+import com.synkro.server.feature.notifications.NotificationMirrorHub
 import com.synkro.server.feature.screen.shizuku.ShizukuScrcpyStreamBackendProvider
 import com.synkro.server.data.db.AuditLogDao
 import com.synkro.server.data.db.PairedClientDao
@@ -113,6 +131,26 @@ abstract class ServerBindingsModule {
     @Binds
     @Singleton
     abstract fun bindServerControlActions(impl: AndroidServerControlActions): ServerControlActions
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryConfigStore(impl: SharedPrefsBatteryConfigStore): BatteryConfigStore
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryLocalNotifier(impl: AndroidBatteryLocalNotifier): BatteryLocalNotifier
+
+    @Binds
+    @Singleton
+    abstract fun bindNotificationsController(impl: NotificationMirrorEngine): NotificationsController
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryController(impl: BatteryMonitorEngine): BatteryController
+
+    @Binds
+    @Singleton
+    abstract fun bindConnectivityController(impl: ConnectivityEngine): ConnectivityController
 }
 
 @Module
@@ -294,6 +332,103 @@ object ServerProvidesModule {
 
     @Provides
     @Singleton
+    fun provideAppIconCache(
+        @ApplicationContext context: Context,
+    ): AppIconCache = AppIconCache(
+        loader = AndroidAppIconLoader(context = context),
+    )
+
+    @Provides
+    @Singleton
+    fun provideNotificationMirrorEngine(
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        permissionProbe: PermissionProbe,
+        eventBus: SynkroEventBus,
+        iconCache: AppIconCache,
+    ): NotificationMirrorEngine = NotificationMirrorEngine(
+        ownerSwitches = ownerSwitchesStore,
+        permissionProbe = permissionProbe,
+        eventBus = eventBus,
+        iconCache = iconCache,
+        bridgeProvider = { NotificationMirrorHub.bridge() },
+    ).also { engine ->
+        NotificationMirrorHub.attachEngine(engine)
+    }
+
+    @Provides
+    @Singleton
+    fun provideBatteryPowerSaveHooks(
+        streamSessionManager: StreamSessionManager,
+    ): BatteryPowerSaveHooks = object : BatteryPowerSaveHooks {
+        override suspend fun applyStreamCap(maxFps: Int, maxDimension: Int) {
+            streamSessionManager.applyPowerSaveCap(maxFps = maxFps, maxDimension = maxDimension)
+        }
+
+        override suspend fun clearStreamCap() {
+            streamSessionManager.clearPowerSaveCap()
+        }
+    }
+
+    @Provides
+    @Singleton
+    fun provideBatteryMonitorEngine(
+        configStore: BatteryConfigStore,
+        eventBus: SynkroEventBus,
+        powerSaveHooks: BatteryPowerSaveHooks,
+        localNotifier: BatteryLocalNotifier,
+        clock: Clock,
+    ): BatteryMonitorEngine = BatteryMonitorEngine(
+        configStore = configStore,
+        eventBus = eventBus,
+        powerSaveHooks = powerSaveHooks,
+        localNotifier = localNotifier,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideBatteryReceiver(
+        @ApplicationContext context: Context,
+        engine: BatteryMonitorEngine,
+        clock: Clock,
+    ): BatteryReceiver = BatteryReceiver(
+        context = context,
+        engine = engine,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideConnectivityMonitor(
+        @ApplicationContext context: Context,
+        clock: Clock,
+    ): ConnectivityMonitor = ConnectivityMonitor(
+        context = context,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideRadioCommandExecutor(): RadioCommandExecutor = ShizukuRadioCommandExecutor()
+
+    @Provides
+    @Singleton
+    fun provideConnectivityEngine(
+        connectivityMonitor: ConnectivityMonitor,
+        radioCommandExecutor: RadioCommandExecutor,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        shizukuStateManager: ShizukuStateManager,
+        eventBus: SynkroEventBus,
+    ): ConnectivityEngine = ConnectivityEngine(
+        snapshotProvider = { connectivityMonitor.probeCurrentStatus() },
+        radioExecutor = radioCommandExecutor,
+        ownerSwitches = ownerSwitchesStore,
+        shizukuStateManager = shizukuStateManager,
+        eventBus = eventBus,
+    )
+
+    @Provides
+    @Singleton
     fun provideServerDependencies(
         config: SynkroServerConfig,
         pairingService: PairingService,
@@ -304,6 +439,9 @@ object ServerProvidesModule {
         deviceStatusProvider: DeviceStatusProvider,
         capabilitiesProvider: CapabilitiesProvider,
         streamSessionManager: StreamSessionManager,
+        notificationsController: NotificationsController,
+        batteryController: BatteryController,
+        connectivityController: ConnectivityController,
     ): SynkroServerDependencies = SynkroServerDependencies(
         config = config,
         pairingService = pairingService,
@@ -314,6 +452,9 @@ object ServerProvidesModule {
         deviceStatusProvider = deviceStatusProvider,
         capabilitiesProvider = capabilitiesProvider,
         streamSessionManager = streamSessionManager,
+        notificationsController = notificationsController,
+        batteryController = batteryController,
+        connectivityController = connectivityController,
     )
 
     @Provides

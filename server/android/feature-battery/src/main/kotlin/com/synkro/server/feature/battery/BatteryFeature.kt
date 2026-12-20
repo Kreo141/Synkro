@@ -1,8 +1,13 @@
 package com.synkro.server.feature.battery
 
+import com.synkro.server.core.server.http.BatteryController
+import kotlinx.coroutines.flow.StateFlow
+
 /**
- * Scaffold stub for BatteryReceiver, low-battery/thermal alert engine, and Synkro
- * internal power-saver hooks.
- * Full implementation is scheduled for Milestone 3 (Task S-13).
+ * Entry-point contract for `:feature-battery` (Task S-13):
+ * monitors Android battery & thermal telemetry, persists alert/power-saver config,
+ * posts dismissible local warnings, and exposes Synkro internal power-saver hooks.
  */
-interface BatteryFeature
+interface BatteryFeature : BatteryController {
+    val periodicLocationPausedByBatterySaver: StateFlow<Boolean>
+}

@@ -18,11 +18,13 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::contracts::{
-    AuthChallengeRequest, CapabilitiesSnapshot, ChallengeResponse, CreateStreamSessionRequest,
-    DeviceStatus, ErrorBody, ErrorEnvelope, HealthResponse, PairRequest, PairResponse,
-    PatchStreamSessionRequest, StreamSessionResponse, TokenRefreshRequest, TokenRefreshResponse,
-    VerifyChallengeRequest, SYNKRO_CLIENT_VERSION_HEADER, SYNKRO_CONTRACT_VERSION,
-    SYNKRO_CONTRACT_VERSION_HEADER, SYNKRO_PROTOCOL_VERSION_HEADER, SYNKRO_REQUEST_ID_HEADER,
+    AuthChallengeRequest, BatteryConfig, BatteryStatus, CapabilitiesSnapshot, ChallengeResponse,
+    ConnectivityStatus, CreateStreamSessionRequest, DeviceStatus, ErrorBody, ErrorEnvelope,
+    HealthResponse, NotificationActionRequest, NotificationListResponse, PairRequest, PairResponse,
+    PatchStreamSessionRequest, RadioToggleRequest, StreamSessionResponse, TokenRefreshRequest,
+    TokenRefreshResponse, VerifyChallengeRequest, SYNKRO_CLIENT_VERSION_HEADER,
+    SYNKRO_CONTRACT_VERSION, SYNKRO_CONTRACT_VERSION_HEADER, SYNKRO_PROTOCOL_VERSION_HEADER,
+    SYNKRO_REQUEST_ID_HEADER,
 };
 use crate::net::tls::{build_tls13_pinned_http_config, TlsPinError};
 use crate::net::DeviceEndpoint;
@@ -463,6 +465,181 @@ impl SynkroHttpClient {
         .await
     }
 
+    // -----------------------------------------------------------------------
+    // Notifications (`/api/v1/notifications*`, Task C-11)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/notifications?include_ongoing={true|false}`
+    pub async fn list_notifications(
+        &self,
+        access_token: &str,
+        include_ongoing: bool,
+    ) -> Result<NotificationListResponse, SynkroClientError> {
+        self.authenticated_json::<(), NotificationListResponse>(
+            Method::GET,
+            &format!("/notifications?include_ongoing={include_ongoing}"),
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `DELETE /api/v1/notifications/{notificationKey}` (`204 No Content`)
+    pub async fn dismiss_notification(
+        &self,
+        access_token: &str,
+        notification_key: &str,
+    ) -> Result<(), SynkroClientError> {
+        let encoded_key = percent_encode_path_segment("notification_key", notification_key)?;
+        self.authenticated_no_content::<()>(
+            Method::DELETE,
+            &format!("/notifications/{encoded_key}"),
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `DELETE /api/v1/notifications?confirm=true` (`204 No Content`)
+    pub async fn dismiss_all_notifications(
+        &self,
+        access_token: &str,
+    ) -> Result<(), SynkroClientError> {
+        self.authenticated_no_content::<()>(
+            Method::DELETE,
+            "/notifications?confirm=true",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `POST /api/v1/notifications/{notificationKey}/actions/{actionId}` (`204 No Content`)
+    pub async fn invoke_notification_action(
+        &self,
+        access_token: &str,
+        notification_key: &str,
+        action_id: &str,
+        req: Option<&NotificationActionRequest>,
+    ) -> Result<(), SynkroClientError> {
+        let encoded_key = percent_encode_path_segment("notification_key", notification_key)?;
+        let encoded_action = percent_encode_path_segment("action_id", action_id)?;
+        self.authenticated_no_content(
+            Method::POST,
+            &format!("/notifications/{encoded_key}/actions/{encoded_action}"),
+            access_token,
+            req,
+        )
+        .await
+    }
+
+    /// Convenience wrapper for `RemoteInput` inline reply via
+    /// `POST /api/v1/notifications/{notificationKey}/actions/{actionId}`.
+    pub async fn reply_notification(
+        &self,
+        access_token: &str,
+        notification_key: &str,
+        action_id: &str,
+        reply_text: impl Into<String>,
+    ) -> Result<(), SynkroClientError> {
+        let req = NotificationActionRequest {
+            reply_text: Some(reply_text.into()),
+        };
+        self.invoke_notification_action(access_token, notification_key, action_id, Some(&req))
+            .await
+    }
+
+    /// `GET /api/v1/notifications/icons/{packageName}` (returns raw PNG bytes).
+    pub async fn fetch_notification_icon(
+        &self,
+        access_token: &str,
+        package_name: &str,
+    ) -> Result<Vec<u8>, SynkroClientError> {
+        let encoded_pkg = percent_encode_path_segment("package_name", package_name)?;
+        let headers = self.standard_headers(Some(access_token))?;
+        let resp = self
+            .http
+            .get(self.build_url(&format!("/notifications/icons/{encoded_pkg}")))
+            .headers(headers)
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+
+        let status = resp.status();
+        self.log_contract_version_header(&resp);
+        let body_bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+
+        if status.is_success() {
+            return Ok(body_bytes.to_vec());
+        }
+        Err(parse_error_response(status, &body_bytes))
+    }
+
+    // -----------------------------------------------------------------------
+    // Battery Monitoring & Protection (`/api/v1/battery*`, Task C-12)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/battery`
+    pub async fn get_battery(&self, access_token: &str) -> Result<BatteryStatus, SynkroClientError> {
+        self.authenticated_json::<(), BatteryStatus>(Method::GET, "/battery", access_token, None)
+            .await
+    }
+
+    /// `GET /api/v1/battery/config`
+    pub async fn get_battery_config(
+        &self,
+        access_token: &str,
+    ) -> Result<BatteryConfig, SynkroClientError> {
+        self.authenticated_json::<(), BatteryConfig>(
+            Method::GET,
+            "/battery/config",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `PUT /api/v1/battery/config`
+    pub async fn update_battery_config(
+        &self,
+        access_token: &str,
+        config: &BatteryConfig,
+    ) -> Result<BatteryConfig, SynkroClientError> {
+        self.authenticated_json(Method::PUT, "/battery/config", access_token, Some(config))
+            .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Connectivity & Guarded Radio Toggle (`/api/v1/connectivity*`, Task C-12)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/connectivity`
+    pub async fn get_connectivity(
+        &self,
+        access_token: &str,
+    ) -> Result<ConnectivityStatus, SynkroClientError> {
+        self.authenticated_json::<(), ConnectivityStatus>(
+            Method::GET,
+            "/connectivity",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `POST /api/v1/connectivity/radio`
+    pub async fn toggle_radio(
+        &self,
+        access_token: &str,
+        req: &RadioToggleRequest,
+    ) -> Result<ConnectivityStatus, SynkroClientError> {
+        self.authenticated_json(Method::POST, "/connectivity/radio", access_token, Some(req))
+            .await
+    }
+
     /// Generic authenticated JSON request helper for all `/api/v1/*` endpoints.
     pub async fn authenticated_json<Req, Resp>(
         &self,
@@ -528,6 +705,30 @@ fn validate_path_segment(name: &str, value: &str) -> Result<(), SynkroClientErro
         )));
     }
     Ok(())
+}
+
+/// Percent-encodes a single URL path segment per RFC 3986 unreserved characters
+/// (`A-Z`, `a-z`, `0-9`, `-`, `_`, `.`, `~`) so Android notification keys containing `|`
+/// or other punctuation are transmitted safely without path/query ambiguity.
+pub(crate) fn percent_encode_path_segment(
+    name: &str,
+    value: &str,
+) -> Result<String, SynkroClientError> {
+    if value.is_empty() {
+        return Err(SynkroClientError::Transport(format!(
+            "invalid path segment '{name}': must be non-empty"
+        )));
+    }
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(*byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut encoded, "%{byte:02X}");
+        }
+    }
+    Ok(encoded)
 }
 
 /// Parses an HTTP error response body into canonical [`SynkroClientError::Api`].
@@ -673,5 +874,212 @@ mod tests {
             rendered,
             "HTTP transport error: error sending request for url (https://100.88.12.34:8443/api/v1/health): client error (Connect): server SPKI pin mismatch (expected sha256:aaa, got sha256:bbb)"
         );
+    }
+
+    #[test]
+    fn percent_encodes_notification_keys_and_rejects_empty_segments() {
+        let encoded = percent_encode_path_segment(
+            "notification_key",
+            "0|org.thoughtcrime.securesms|42|null|10234",
+        )
+        .unwrap();
+        assert_eq!(
+            encoded,
+            "0%7Corg.thoughtcrime.securesms%7C42%7Cnull%7C10234"
+        );
+
+        let pkg = percent_encode_path_segment("package_name", "org.thoughtcrime.securesms").unwrap();
+        assert_eq!(pkg, "org.thoughtcrime.securesms");
+
+        let slash = percent_encode_path_segment("notification_key", "a/b?c#d").unwrap();
+        assert_eq!(slash, "a%2Fb%3Fc%23d");
+
+        assert!(percent_encode_path_segment("notification_key", "").is_err());
+    }
+
+    #[tokio::test]
+    #[allow(deprecated)]
+    async fn m3_endpoints_roundtrip_over_pinned_tls13_loopback() {
+        use std::sync::Arc;
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use tokio_rustls::TlsAcceptor;
+        use crate::contracts::{RadioType, SynkroPowerSaveConfig};
+        use crate::net::tls::compute_spki_pin_from_cert_der;
+
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+        let cert_der = CertificateDer::from(certified.cert.der().to_vec());
+        let key_der = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+            certified.key_pair.serialize_der(),
+        ));
+        let spki_pin = compute_spki_pin_from_cert_der(cert_der.as_ref()).unwrap();
+
+        let server_cfg = rustls::ServerConfig::builder_with_protocol_versions(&[&rustls::version::TLS13])
+            .with_no_client_auth()
+            .with_single_cert(vec![cert_der], key_der)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(server_cfg));
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        let fixtures_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../shared/fixtures/json/valid");
+        let notif_list_body =
+            std::fs::read_to_string(fixtures_dir.join("notification-list.json")).unwrap();
+        let battery_status_body =
+            std::fs::read_to_string(fixtures_dir.join("battery-status.json")).unwrap();
+        let battery_config_body =
+            std::fs::read_to_string(fixtures_dir.join("battery-config.json")).unwrap();
+        let connectivity_body =
+            std::fs::read_to_string(fixtures_dir.join("connectivity-status.json")).unwrap();
+        let sample_png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+        let server_task = tokio::spawn(async move {
+            for _ in 0..10 {
+                let (tcp, _) = listener.accept().await.unwrap();
+                let mut tls = acceptor.accept(tcp).await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = tls.read(&mut buf).await.unwrap();
+                let req_str = String::from_utf8_lossy(&buf[..n]);
+                let first_line = req_str.lines().next().unwrap_or("");
+                let mut parts = first_line.split_whitespace();
+                let method = parts.next().unwrap_or("");
+                let path = parts.next().unwrap_or("");
+
+                let (status_line, content_type, body_bytes): (&str, &str, Vec<u8>) =
+                    match (method, path) {
+                        ("GET", "/api/v1/notifications?include_ongoing=true") => (
+                            "200 OK",
+                            "application/json",
+                            notif_list_body.as_bytes().to_vec(),
+                        ),
+                        (
+                            "DELETE",
+                            "/api/v1/notifications/0%7Corg.thoughtcrime.securesms%7C42%7Cnull%7C10234",
+                        ) => ("204 No Content", "text/plain", Vec::new()),
+                        ("DELETE", "/api/v1/notifications?confirm=true") => {
+                            ("204 No Content", "text/plain", Vec::new())
+                        }
+                        (
+                            "POST",
+                            "/api/v1/notifications/0%7Corg.thoughtcrime.securesms%7C42%7Cnull%7C10234/actions/reply_0",
+                        ) => {
+                            assert!(req_str.contains("On my way"));
+                            ("204 No Content", "text/plain", Vec::new())
+                        }
+                        ("GET", "/api/v1/notifications/icons/org.thoughtcrime.securesms") => {
+                            ("200 OK", "image/png", sample_png.clone())
+                        }
+                        ("GET", "/api/v1/battery") => (
+                            "200 OK",
+                            "application/json",
+                            battery_status_body.as_bytes().to_vec(),
+                        ),
+                        ("GET", "/api/v1/battery/config") | ("PUT", "/api/v1/battery/config") => (
+                            "200 OK",
+                            "application/json",
+                            battery_config_body.as_bytes().to_vec(),
+                        ),
+                        ("GET", "/api/v1/connectivity") => (
+                            "200 OK",
+                            "application/json",
+                            connectivity_body.as_bytes().to_vec(),
+                        ),
+                        ("POST", "/api/v1/connectivity/radio") => {
+                            let err = r#"{
+                                "error": {
+                                    "code": "RADIO_SAFETY_BLOCKED",
+                                    "category": "conflict",
+                                    "message": "Cannot disable sole active radio without force=true.",
+                                    "details": { "radio": "wifi" },
+                                    "retryable": false,
+                                    "request_id": "req_radio_01",
+                                    "timestamp": "2026-12-10T10:20:00.000Z"
+                                }
+                            }"#;
+                            ("409 Conflict", "application/json", err.as_bytes().to_vec())
+                        }
+                        other => panic!("unexpected M3 request: {other:?}"),
+                    };
+
+                let header = format!(
+                    "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body_bytes.len()
+                );
+                tls.write_all(header.as_bytes()).await.unwrap();
+                if !body_bytes.is_empty() {
+                    tls.write_all(&body_bytes).await.unwrap();
+                }
+                tls.shutdown().await.unwrap();
+            }
+        });
+
+        let mut endpoint = DeviceEndpoint::new("127.0.0.1", spki_pin);
+        endpoint.api_port = port;
+        let client = SynkroHttpClient::new(endpoint).unwrap();
+
+        let list = client.list_notifications("tok", true).await.unwrap();
+        assert_eq!(list.items.len(), 1);
+        let key = &list.items[0].key;
+
+        client.dismiss_notification("tok", key).await.unwrap();
+        client.dismiss_all_notifications("tok").await.unwrap();
+        client
+            .reply_notification("tok", key, "reply_0", "On my way")
+            .await
+            .unwrap();
+        let icon = client
+            .fetch_notification_icon("tok", "org.thoughtcrime.securesms")
+            .await
+            .unwrap();
+        assert_eq!(&icon[..4], &[0x89, b'P', b'N', b'G']);
+
+        let batt = client.get_battery("tok").await.unwrap();
+        assert_eq!(batt.level_percent, 78);
+
+        let cfg = client.get_battery_config("tok").await.unwrap();
+        assert_eq!(cfg.low_threshold_percent, 20);
+        let updated = client
+            .update_battery_config(
+                "tok",
+                &BatteryConfig {
+                    low_threshold_percent: 25,
+                    critical_threshold_percent: 10,
+                    high_temp_celsius: 43.0,
+                    local_notification_enabled: true,
+                    synkro_power_save: SynkroPowerSaveConfig {
+                        enabled: true,
+                        cap_stream_fps: 15,
+                        cap_stream_max_dimension: 720,
+                        pause_periodic_location: true,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.low_threshold_percent, 20);
+
+        let conn = client.get_connectivity("tok").await.unwrap();
+        assert!(conn.online);
+
+        let radio_err = client
+            .toggle_radio(
+                "tok",
+                &RadioToggleRequest {
+                    radio: RadioType::Wifi,
+                    enabled: false,
+                    force: false,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(radio_err.error_code(), Some("RADIO_SAFETY_BLOCKED"));
+        assert_eq!(radio_err.http_status(), Some(409));
+
+        server_task.await.unwrap();
     }
 }

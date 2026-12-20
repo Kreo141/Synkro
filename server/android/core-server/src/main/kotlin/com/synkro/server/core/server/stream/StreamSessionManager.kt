@@ -125,6 +125,14 @@ data class CreateSessionOutcome(
 )
 
 /**
+ * Active Synkro internal power-saver cap applied by `:feature-battery` (Task S-13).
+ */
+data class StreamPowerSaveCap(
+    val maxFps: Int,
+    val maxDimension: Int,
+)
+
+/**
  * Coordinates single-active-session screen streaming lifecycle across REST (`:8443`),
  * WebSocket (`stream.state_changed`), and `SBSP/1` TLS (`:8444`) (Task S-07).
  */
@@ -141,6 +149,54 @@ class StreamSessionManager(
     private val mutex = Mutex()
     private var deadline: Job? = null
     private var currentSession: ActiveStreamSession? = null
+    @Volatile
+    private var powerSaveCap: StreamPowerSaveCap? = null
+
+    fun activePowerSaveCap(): StreamPowerSaveCap? = powerSaveCap
+
+    /**
+     * Applies a battery power-saver cap to new stream sessions and immediately reconfigures
+     * any active stream session whose FPS or dimension exceeds the cap (Task S-13).
+     */
+    suspend fun applyPowerSaveCap(maxFps: Int, maxDimension: Int) {
+        val cap = StreamPowerSaveCap(
+            maxFps = maxFps.coerceIn(5, 60),
+            maxDimension = maxDimension.coerceIn(480, 1920),
+        )
+        powerSaveCap = cap
+
+        val active = mutex.withLock {
+            currentSession?.takeIf {
+                it.state == StreamSessionState.READY || it.state == StreamSessionState.STREAMING
+            }
+        } ?: return
+
+        val needsFpsCap = active.maxFps > cap.maxFps
+        val needsDimCap = maxOf(active.width, active.height) > cap.maxDimension
+        if (!needsFpsCap && !needsDimCap) return
+
+        val patch = PatchStreamSessionRequest(
+            maxFps = if (needsFpsCap) cap.maxFps else null,
+            maxDimension = if (needsDimCap) cap.maxDimension else null,
+        )
+        val updated = runCatching { active.adapter.reconfigure(active.sessionId, patch) }.getOrNull() ?: return
+        mutex.withLock {
+            val current = currentSession?.takeIf { it.sessionId == active.sessionId } ?: return@withLock
+            current.width = updated.width
+            current.height = updated.height
+            current.maxFps = updated.maxFps
+            current.bitrateBps = updated.bitrateBps
+            current.currentBitrateBps.set(updated.bitrateBps)
+            current.turnScreenOff = updated.turnScreenOff
+        }
+    }
+
+    /**
+     * Clears any active battery power-saver cap so future stream sessions/patches can use full settings.
+     */
+    fun clearPowerSaveCap() {
+        powerSaveCap = null
+    }
 
     private val backendCallbacks = object : StreamBackendCallbacks {
         override suspend fun onConsentApproved(sessionId: String, width: Int, height: Int, rotation: Int) {
@@ -234,10 +290,19 @@ class StreamSessionManager(
             finish(replacedId, "session_replaced", SbspProtocol.ERR_SESSION_REPLACED)
         }
         return mutex.withLock {
-            val adapter = backendProvider.selectBackend(request.preferredBackend)
+            val cap = powerSaveCap
+            val effectiveRequest = if (cap != null) {
+                request.copy(
+                    maxFps = minOf(request.maxFps, cap.maxFps),
+                    maxDimension = minOf(request.maxDimension, cap.maxDimension),
+                )
+            } else {
+                request
+            }
+            val adapter = backendProvider.selectBackend(effectiveRequest.preferredBackend)
             val sessionId = "str_${UUID.randomUUID().toString().replace("-", "").take(24)}"
             val prepared = try {
-                adapter.prepareSession(sessionId, request, backendCallbacks)
+                adapter.prepareSession(sessionId, effectiveRequest, backendCallbacks)
             } catch (failure: Throwable) {
                 withContext(NonCancellable) { runCatching { adapter.stopSession(sessionId) } }
                 throw failure
@@ -301,8 +366,18 @@ class StreamSessionManager(
             )
         }
 
+        val cap = powerSaveCap
+        val effectivePatch = if (cap != null) {
+            patch.copy(
+                maxFps = patch.maxFps?.let { minOf(it, cap.maxFps) },
+                maxDimension = patch.maxDimension?.let { minOf(it, cap.maxDimension) },
+            )
+        } else {
+            patch
+        }
+
         val session = mutex.withLock { requireActiveSessionLocked(sessionId, clientId) }
-        val updated = session.adapter.reconfigure(sessionId, patch)
+        val updated = session.adapter.reconfigure(sessionId, effectivePatch)
         return mutex.withLock {
             val active = requireActiveSessionLocked(sessionId, clientId)
             active.width = updated.width

@@ -20,6 +20,30 @@
 | **C-08** | Wire `SBSP/1` frames into `ffmpeg-next` + `wgpu` isolated `--mirror-session` window with rotation resize, `FLAG_DISCONTINUITY`→`REQUEST_KEYFRAME`, and HUD overlay | **Implemented** | Owner validated primary streaming on Infinix X6853 (Android 16) and Linux at baseline `bc4ab29`. Formal latency and IG-2 remain open. |
 | **C-09** | HiDPI pointer/drag/scroll, keyboard (`INPUT_KEY` + UTF-8 `INPUT_TEXT` + `Alt+*` shortcuts), clipboard sync, navigation toolbar, screen-off toggle & `"Remove Local Profile"` | **Implemented** | Automated coverage for keyboard, geometry, clipboard controls and screen power. Physical accuracy and restoration still need IG-2 evidence. |
 | **C-10** | Quality drawer, consent, capability-aware controls and stream recovery | **Implemented, IG-2 pending** | Local Linux checks below. Physical-device acceptance remains open. |
+| **C-11** | Notification Center UI, cached app icons, inline `RemoteInput` reply, single/all dismiss & live WSS sync | **Implemented** | Passed 59 Rust headless tests (including pinned TLS 1.3 M3 loopback), 29 Vitest tests, strict `tsc --noEmit`, and `vite build`. |
+| **C-12** | Battery & Connectivity telemetry panel, dismissible alerts, protection config form & guarded radio toggle | **Implemented** | Passed 59 Rust headless tests, 29 Vitest tests, strict `tsc --noEmit`, and `vite build`. |
+
+---
+
+## Milestone 3 — Notifications, Battery & Connectivity (`C-11`, `C-12`)
+
+- **Rust Backend (`src-tauri/src/net/http.rs`, `src-tauri/src/lib.rs`):**
+  - Added RFC 3986 path-segment percent-encoding (`percent_encode_path_segment`) so Android notification keys containing `|` or punctuation are safely encoded on `DELETE /api/v1/notifications/{notificationKey}` and `POST /api/v1/notifications/{notificationKey}/actions/{actionId}`.
+  - Added SPKI-pinned HTTP methods: `list_notifications`, `dismiss_notification`, `dismiss_all_notifications` (`?confirm=true`), `invoke_notification_action`, `reply_notification`, `fetch_notification_icon` (raw PNG bytes), `get_battery`, `get_battery_config`, `update_battery_config`, `get_connectivity`, and `toggle_radio`.
+  - Added authenticated `DesktopAppState` wrappers (`execute_with_auth`), an in-memory per-device package icon cache (`data:image/png;base64,...`, bounded to 256 entries and cleared on revoke/local profile removal), and 10 Tauri v2 commands registered in `tauri::generate_handler!`.
+  - Verified `SyncManager` and `WsClient` subscribe to `notifications`, `battery`, and `connectivity` by default and forward `notification.*`, `battery.*`, `connectivity.changed`, and `sync.required` events over `synkro://device-event`.
+- **Task C-11 — Notification Center (`src/features/notifications/`):**
+  - `store.ts`: Zustand store (`createNotificationsStore`, `useNotificationsStore`) syncing initial `GET /api/v1/notifications`, caching `/api/v1/notifications/icons/{pkg}` data URLs (with `null` negative caching for monogram fallback), handling live `notification.posted` / `notification.updated` / `notification.removed` / `sync.required` / reconnect events, single & clearable-only Dismiss All, inline `RemoteInput` reply & action buttons, search/app/ongoing filters, and opt-in Web Notification toast forwarding (degrading gracefully when unavailable).
+  - `NotificationCenterPanel.tsx`: Dark-themed Notification Center wired into `App.tsx` with capability/remediation banners (`permission_required`, `disabled_by_owner`), Android 15+ sensitive/redacted & ongoing/pinned badges, cached icons + monogram fallback, inline reply forms, and action feedback.
+  - `notifications.test.ts`: Vitest suite covering golden fixture loading, icon cache + 404 fallback, live WSS mutations & `sync.required` resync, inline reply/dismiss flows, filtering, and SSR panel rendering.
+- **Task C-12 — Battery & Connectivity Telemetry (`src/features/telemetry/`):**
+  - `store.ts`: Zustand store (`createTelemetryStore`, `useTelemetryStore`) loading `GET /api/v1/battery`, `GET /api/v1/battery/config`, and `GET /api/v1/connectivity`, handling live `battery.changed`, `battery.alert` (dismissible list), `connectivity.changed`, and `sync.required` events, validating `BatteryConfig` invariants (`critical_threshold_percent < low_threshold_percent` + schema bounds), and classifying `RADIO_SAFETY_BLOCKED` / `FEATURE_DISABLED_BY_OWNER` / `PRIVILEGE_REQUIRED` errors.
+  - `TelemetryPanel.tsx`: Dark-themed Battery & Connectivity panel wired into `App.tsx` with live battery percentage gauge, charging/plug/temperature/voltage/thermal/power-save indicators, dismissible alerts, editable Protection & Power-Saver Config form (`PUT /api/v1/battery/config`), Tailscale/Wi-Fi/Cellular cards, and two-step guarded Wi-Fi / Mobile Data toggles with explicit sole-radio safety error handling.
+  - `telemetry.test.ts`: Vitest suite covering golden fixtures, live WSS events, alert dismissal, config invariant validation & save, radio error classification, and SSR panel rendering.
+- **Local Verification:**
+  - `cargo test --manifest-path client/desktop/src-tauri/Cargo.toml --no-default-features`: **59 passed, 0 failed** (including `percent_encodes_notification_keys_and_rejects_empty_segments` and `m3_endpoints_roundtrip_over_pinned_tls13_loopback`).
+  - `npm --prefix client/desktop test`: **5 test files, 29 tests passed**.
+  - `npm --prefix client/desktop run build` (`tsc --noEmit && tsc -p tsconfig.node.json --noEmit && vite build`): **PASS** (0 errors).
 
 ---
 
@@ -57,7 +81,7 @@
   - Added `"Remove Local Profile"` button + `removeLocalProfile` store action backed by `remove_local_device_profile` Tauri command so stale pre-reinstall duplicate profiles can be deleted locally without contacting an unreachable server.
 - **Dashboard Shell (`src/App.tsx`):**
   - Subscribes to `listenMirrorEvents`, routes `Native Screen Mirror` sidebar item to `<ScreenMirrorPanel />`, and passes `onRemoveLocalProfile` to `<DeviceSwitcher />`.
-- **Future Milestone Stubs (`src/features/{notifications,sms,files,location,console,telemetry}/index.ts`).**
+- **Future Milestone Stubs (`src/features/{sms,files,location,console}/index.ts`).**
 
 ### 2.2 Rust Tauri v2 Core (`client/desktop/src-tauri/`, Tasks C-01..C-04 & C-06)
 - **Manifest & Tauri v2 Shell:**

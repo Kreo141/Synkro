@@ -111,6 +111,9 @@ class DefaultCapabilityRegistry(
             AccessibilityBinding.service.collect { refreshAndNotify() }
         }
         scope.launch {
+            NotificationListenerBinding.service.collect { refreshAndNotify() }
+        }
+        scope.launch {
             shizukuStateManager.state.collect {
                 refreshAndNotify()
             }

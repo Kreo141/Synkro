@@ -17,14 +17,22 @@ import {
 } from "./features/devices/index.ts";
 import { FILES_FEATURE_ID } from "./features/files/index.ts";
 import { LOCATION_FEATURE_ID } from "./features/location/index.ts";
-import { NOTIFICATIONS_FEATURE_ID } from "./features/notifications/index.ts";
+import {
+  NOTIFICATIONS_FEATURE_ID,
+  NotificationCenterPanel,
+  useNotificationsStore,
+} from "./features/notifications/index.ts";
 import {
   SCREEN_CONTROLS_FEATURE_ID,
   ScreenMirrorPanel,
   useScreenMirrorStore,
 } from "./features/screen-controls/index.ts";
 import { SMS_FEATURE_ID } from "./features/sms/index.ts";
-import { TELEMETRY_FEATURE_ID } from "./features/telemetry/index.ts";
+import {
+  TELEMETRY_FEATURE_ID,
+  TelemetryPanel,
+  useTelemetryStore,
+} from "./features/telemetry/index.ts";
 import { getDesktopTransport, type HostDefaults } from "./lib/tauri.ts";
 
 type ModuleNavItem = {
@@ -133,6 +141,80 @@ export function App() {
   const handleMirrorEvent = useScreenMirrorStore((s) => s.handleMirrorEvent);
   const clearMirrorError = useScreenMirrorStore((s) => s.clearError);
 
+  const notificationsByDevice = useNotificationsStore((s) => s.itemsByDevice);
+  const notificationIconsByDevice = useNotificationsStore(
+    (s) => s.iconsByDevice,
+  );
+  const notificationsLoadingByDevice = useNotificationsStore(
+    (s) => s.loadingByDevice,
+  );
+  const notificationsErrorByDevice = useNotificationsStore(
+    (s) => s.errorByDevice,
+  );
+  const notificationBusyKeys = useNotificationsStore((s) => s.busyKeys);
+  const notificationFeedback = useNotificationsStore((s) => s.actionFeedback);
+  const notificationIncludeOngoing = useNotificationsStore(
+    (s) => s.includeOngoing,
+  );
+  const notificationSearchQuery = useNotificationsStore((s) => s.searchQuery);
+  const notificationAppFilter = useNotificationsStore((s) => s.appFilter);
+  const desktopToastEnabled = useNotificationsStore(
+    (s) => s.desktopToastEnabled,
+  );
+  const desktopToastNote = useNotificationsStore((s) => s.desktopToastNote);
+  const loadNotifications = useNotificationsStore((s) => s.loadNotifications);
+  const dismissNotification = useNotificationsStore(
+    (s) => s.dismissNotification,
+  );
+  const dismissAllNotifications = useNotificationsStore((s) => s.dismissAll);
+  const invokeNotificationAction = useNotificationsStore((s) => s.invokeAction);
+  const setNotificationIncludeOngoing = useNotificationsStore(
+    (s) => s.setIncludeOngoing,
+  );
+  const setNotificationSearchQuery = useNotificationsStore(
+    (s) => s.setSearchQuery,
+  );
+  const setNotificationAppFilter = useNotificationsStore((s) => s.setAppFilter);
+  const setDesktopToastEnabled = useNotificationsStore(
+    (s) => s.setDesktopToastEnabled,
+  );
+  const clearNotificationFeedback = useNotificationsStore(
+    (s) => s.clearFeedback,
+  );
+  const handleNotificationEvent = useNotificationsStore(
+    (s) => s.handleDeviceEvent,
+  );
+
+  const batteryByDevice = useTelemetryStore((s) => s.batteryByDevice);
+  const batteryConfigByDevice = useTelemetryStore(
+    (s) => s.batteryConfigByDevice,
+  );
+  const connectivityByDevice = useTelemetryStore((s) => s.connectivityByDevice);
+  const telemetryAlertsByDevice = useTelemetryStore((s) => s.alertsByDevice);
+  const telemetryLoadingByDevice = useTelemetryStore((s) => s.loadingByDevice);
+  const telemetrySavingConfigByDevice = useTelemetryStore(
+    (s) => s.savingConfigByDevice,
+  );
+  const telemetryTogglingRadioByDevice = useTelemetryStore(
+    (s) => s.togglingRadioByDevice,
+  );
+  const telemetryErrorByDevice = useTelemetryStore((s) => s.errorByDevice);
+  const telemetryConfigFeedbackByDevice = useTelemetryStore(
+    (s) => s.configFeedbackByDevice,
+  );
+  const telemetryRadioErrorByDevice = useTelemetryStore(
+    (s) => s.radioErrorByDevice,
+  );
+  const loadTelemetry = useTelemetryStore((s) => s.loadTelemetry);
+  const saveBatteryConfig = useTelemetryStore((s) => s.saveBatteryConfig);
+  const toggleRadio = useTelemetryStore((s) => s.toggleRadio);
+  const dismissTelemetryAlert = useTelemetryStore((s) => s.dismissAlert);
+  const clearTelemetryConfigFeedback = useTelemetryStore(
+    (s) => s.clearConfigFeedback,
+  );
+  const clearTelemetryRadioError = useTelemetryStore((s) => s.clearRadioError);
+  const handleTelemetryEvent = useTelemetryStore((s) => s.handleDeviceEvent);
+
   useEffect(() => {
     const transport = getDesktopTransport();
     void loadProfiles();
@@ -140,9 +222,15 @@ export function App() {
 
     let unlistenDevices: (() => void) | null = null;
     let unlistenMirror: (() => void) | null = null;
-    void transport.listenDeviceEvents(handleDeviceEvent).then((fn) => {
-      unlistenDevices = fn;
-    });
+    void transport
+      .listenDeviceEvents((envelope) => {
+        handleDeviceEvent(envelope);
+        handleNotificationEvent(envelope);
+        handleTelemetryEvent(envelope);
+      })
+      .then((fn) => {
+        unlistenDevices = fn;
+      });
     void transport.listenMirrorEvents(handleMirrorEvent).then((fn) => {
       unlistenMirror = fn;
     });
@@ -150,7 +238,13 @@ export function App() {
       if (unlistenDevices) unlistenDevices();
       if (unlistenMirror) unlistenMirror();
     };
-  }, [loadProfiles, handleDeviceEvent, handleMirrorEvent]);
+  }, [
+    loadProfiles,
+    handleDeviceEvent,
+    handleNotificationEvent,
+    handleTelemetryEvent,
+    handleMirrorEvent,
+  ]);
 
   const activeDevice =
     profiles.find((p) => p.device_id === selectedDeviceId) ?? null;
@@ -338,6 +432,95 @@ export function App() {
                 void toggleMirrorScreenOff();
               }}
               onClearError={clearMirrorError}
+            />
+          ) : activeModule === NOTIFICATIONS_FEATURE_ID ? (
+            <NotificationCenterPanel
+              key={activeDevice.device_id}
+              device={activeDevice}
+              items={notificationsByDevice[activeDevice.device_id] ?? []}
+              icons={notificationIconsByDevice[activeDevice.device_id] ?? {}}
+              loading={Boolean(
+                notificationsLoadingByDevice[activeDevice.device_id],
+              )}
+              error={notificationsErrorByDevice[activeDevice.device_id] ?? null}
+              busyKeys={notificationBusyKeys}
+              actionFeedback={notificationFeedback}
+              includeOngoing={notificationIncludeOngoing}
+              searchQuery={notificationSearchQuery}
+              appFilter={notificationAppFilter}
+              desktopToastEnabled={desktopToastEnabled}
+              desktopToastNote={desktopToastNote}
+              onRefresh={() => {
+                void loadNotifications(activeDevice.device_id);
+              }}
+              onDismiss={(key) => {
+                void dismissNotification(activeDevice.device_id, key);
+              }}
+              onDismissAll={() => {
+                void dismissAllNotifications(activeDevice.device_id);
+              }}
+              onInvokeAction={(key, actionId, replyText) =>
+                invokeNotificationAction(
+                  activeDevice.device_id,
+                  key,
+                  actionId,
+                  replyText,
+                )
+              }
+              onIncludeOngoingChange={(value) => {
+                setNotificationIncludeOngoing(activeDevice.device_id, value);
+              }}
+              onSearchQueryChange={setNotificationSearchQuery}
+              onAppFilterChange={setNotificationAppFilter}
+              onDesktopToastChange={(enabled) => {
+                void setDesktopToastEnabled(enabled);
+              }}
+              onClearFeedback={clearNotificationFeedback}
+            />
+          ) : activeModule === TELEMETRY_FEATURE_ID ? (
+            <TelemetryPanel
+              key={activeDevice.device_id}
+              device={activeDevice}
+              battery={batteryByDevice[activeDevice.device_id] ?? null}
+              batteryConfig={
+                batteryConfigByDevice[activeDevice.device_id] ?? null
+              }
+              connectivity={
+                connectivityByDevice[activeDevice.device_id] ?? null
+              }
+              alerts={telemetryAlertsByDevice[activeDevice.device_id] ?? []}
+              loading={Boolean(
+                telemetryLoadingByDevice[activeDevice.device_id],
+              )}
+              savingConfig={Boolean(
+                telemetrySavingConfigByDevice[activeDevice.device_id],
+              )}
+              togglingRadio={
+                telemetryTogglingRadioByDevice[activeDevice.device_id] ?? null
+              }
+              error={telemetryErrorByDevice[activeDevice.device_id] ?? null}
+              configFeedback={
+                telemetryConfigFeedbackByDevice[activeDevice.device_id] ?? null
+              }
+              radioError={
+                telemetryRadioErrorByDevice[activeDevice.device_id] ?? null
+              }
+              onRefresh={() => {
+                void loadTelemetry(activeDevice.device_id);
+              }}
+              onSaveBatteryConfig={(cfg) =>
+                saveBatteryConfig(activeDevice.device_id, cfg)
+              }
+              onToggleRadio={(req) => toggleRadio(activeDevice.device_id, req)}
+              onDismissAlert={(alertId) => {
+                dismissTelemetryAlert(activeDevice.device_id, alertId);
+              }}
+              onClearConfigFeedback={() => {
+                clearTelemetryConfigFeedback(activeDevice.device_id);
+              }}
+              onClearRadioError={() => {
+                clearTelemetryRadioError(activeDevice.device_id);
+              }}
             />
           ) : (
             <section className="rounded-xl border border-synkro-border bg-synkro-surface p-6 max-w-3xl space-y-3">

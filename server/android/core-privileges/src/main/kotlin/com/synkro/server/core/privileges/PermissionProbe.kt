@@ -58,9 +58,10 @@ class AndroidPermissionProbe @Inject constructor(
             true
         }
 
-        val notifListenerEnabled = isPackageEnabledInSecureSetting(
-            settingKey = ENABLED_NOTIFICATION_LISTENERS_KEY,
-        )
+        val notifListenerEnabled = NotificationListenerBinding.isConnected ||
+            isPackageEnabledInSecureSetting(
+                settingKey = ENABLED_NOTIFICATION_LISTENERS_KEY,
+            )
 
         val isDefaultSms = runCatching {
             val roleManager = context.getSystemService(RoleManager::class.java)

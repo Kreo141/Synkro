@@ -24,6 +24,9 @@ import com.synkro.server.core.server.stream.SbspStreamServer
 import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.ws.WsSessionRegistry
 import com.synkro.server.data.prefs.SynkroPreferences
+import com.synkro.server.feature.battery.BatteryReceiver
+import com.synkro.server.feature.connectivity.ConnectivityEngine
+import com.synkro.server.feature.connectivity.ConnectivityMonitor
 import com.synkro.server.worker.ServerWatchdogWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +71,15 @@ class SynkroCoreService : Service() {
     @Inject
     lateinit var capabilityRegistry: CapabilityRegistry
 
+    @Inject
+    lateinit var batteryReceiver: BatteryReceiver
+
+    @Inject
+    lateinit var connectivityMonitor: ConnectivityMonitor
+
+    @Inject
+    lateinit var connectivityEngine: ConnectivityEngine
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var notificationObserverStarted = false
 
@@ -89,6 +101,10 @@ class SynkroCoreService : Service() {
         ServerWatchdogWorker.enqueue(applicationContext)
         shizukuStateManager.startMonitoring()
         capabilityRegistry.startObserving(serviceScope)
+        batteryReceiver.start(serviceScope)
+        connectivityMonitor.start(serviceScope) { snapshot ->
+            connectivityEngine.onConnectivitySnapshot(snapshot)
+        }
 
         if (!notificationObserverStarted) {
             notificationObserverStarted = true
@@ -130,6 +146,8 @@ class SynkroCoreService : Service() {
     private fun handleKillSwitch() {
         preferences.serverDesiredRunning = false
         serviceScope.launch(Dispatchers.IO) {
+            runCatching { batteryReceiver.stop() }
+            runCatching { connectivityMonitor.stop() }
             runCatching {
                 streamSessionManager.stopAllActiveSessions(
                     sbspErrorCode = SbspProtocol.ERR_OWNER_STOPPED,
@@ -150,6 +168,8 @@ class SynkroCoreService : Service() {
     }
 
     override fun onDestroy() {
+        runCatching { batteryReceiver.stop() }
+        runCatching { connectivityMonitor.stop() }
         runCatching { shizukuStateManager.stopMonitoring() }
         runCatching { sbspStreamServer.stop() }
         runCatching { httpServer.stop() }

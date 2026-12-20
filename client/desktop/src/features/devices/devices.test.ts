@@ -90,6 +90,26 @@ function createMockTransport(overrides: Partial<DesktopTransport> = {}): Desktop
     setMirrorScreenOff: async () => {
       throw new Error("not mocked");
     },
+    listNotifications: async () => ({ items: [] }),
+    dismissNotification: async () => {},
+    dismissAllNotifications: async () => {},
+    invokeNotificationAction: async () => {},
+    fetchNotificationIcon: async () => "data:image/png;base64,",
+    getBattery: async () => {
+      throw new Error("not mocked");
+    },
+    getBatteryConfig: async () => {
+      throw new Error("not mocked");
+    },
+    updateBatteryConfig: async () => {
+      throw new Error("not mocked");
+    },
+    getConnectivity: async () => {
+      throw new Error("not mocked");
+    },
+    toggleRadio: async () => {
+      throw new Error("not mocked");
+    },
     listenDeviceEvents: async () => () => {},
     listenMirrorEvents: async () => () => {},
     ...overrides,

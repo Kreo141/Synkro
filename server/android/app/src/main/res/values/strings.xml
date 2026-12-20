@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Synkro Server</string>
+    <string name="synkro_notification_listener_label">Synkro Notification Mirroring</string>
 </resources>

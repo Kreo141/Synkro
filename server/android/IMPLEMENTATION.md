@@ -211,3 +211,31 @@ synkro://pair?v=1&host=<tailscale-or-local-host>&port=8443&code=<8-char-code>&sp
 
 - Authenticated session reads, PATCH, keyframe and DELETE require the initiating client ID. The server enforces the 60-second approval deadline and 30-second token deadline, releases abandoned sessions and ignores stale callbacks. Revocation, owner switch-off and lost SBSP clients trigger cleanup. A ten-second read timeout covers silent peers that never close TCP. Clipboard capability bits follow the owner switch at handshake.
 - The pure JVM event and server suites passed locally (58 tests), including cross-client isolation, timeout, denial, late callback, failed replacement, revocation, and token claim coverage. All 30 feature-screen, five core-privileges and seven app debug tests passed (100 total including core). The debug APK assembled, its signature verified and its embedded scrcpy SHA-256 matched the pin. Debug lint passed for app, feature-screen and core-privileges with warnings after making SDK guards explicit in PermissionProbe. Both synthetic backends passed the live Kotlin ↔ Rust loopback suite over pinned TLS. The [IG-2 runbook](../../management/IG2_VERIFICATION_RUNBOOK.md) tracks physical evidence.
+
+---
+
+## Milestone 3 — Notifications, Battery & Connectivity (`S-12`, `S-13`, `S-14`)
+
+Implemented strictly against the immutable `contracts-v1.0.0` baseline (`shared/contracts/openapi.yaml`, `shared/schemas/{notification,battery,connectivity}.schema.json`, `shared/contracts/WEBSOCKET_SPECIFICATION.md`, `shared/contracts/ERROR_HANDLING.md`).
+
+### 1. Contract DTOs, Routes & Stream Power-Saver Hook (`:core-server`)
+- **Contract DTOs:** Added `NotificationContractDtos.kt`, `BatteryContractDtos.kt`, and `ConnectivityContractDtos.kt` matching `shared/schemas/` with schema validation (`NotificationActionRequest.validate()`, `BatteryStatus.validate()`, `BatteryConfig.validate()` enforcing `critical_threshold_percent < low_threshold_percent`).
+- **REST Routes:** Added Bearer-protected `NotificationRoutes.kt` (`GET /api/v1/notifications?include_ongoing=true`, `DELETE /api/v1/notifications?confirm=true`, `GET /api/v1/notifications/icons/{packageName}` with `ETag`, `Cache-Control: max-age=86400`, `If-None-Match` -> `304`, `DELETE /api/v1/notifications/{notificationKey}`, `POST /api/v1/notifications/{notificationKey}/actions/{actionId}`), `BatteryRoutes.kt` (`GET /api/v1/battery`, `GET/PUT /api/v1/battery/config`), and `ConnectivityRoutes.kt` (`GET /api/v1/connectivity`, `POST /api/v1/connectivity/radio`), wired into `SynkroServerModule.kt`.
+- **Power-Saver Hook:** Added `StreamSessionManager.applyPowerSaveCap(maxFps, maxDimension)` and `clearPowerSaveCap()` to clamp new and active stream sessions when `:feature-battery` activates Synkro power-saver mode.
+
+### 2. Task S-12 — Notification Mirroring (`:feature-notifications` + `:core-privileges` + `:app`)
+- Added `NotificationListenerBinding` in `:core-privileges`, observed live by `DefaultCapabilityRegistry` and `AndroidPermissionProbe` so `capability.changed` fires immediately on Notification Access bind/unbind.
+- Implemented `SynkroNotificationListenerService` (declared in `app/src/main/AndroidManifest.xml` with `android.permission.BIND_NOTIFICATION_LISTENER_SERVICE`), `NotificationMapper` (Android 15 / API 35+ sensitive/OTP redaction detection, deterministic action IDs, removal reason mapping), `AppIconCache` + `AndroidAppIconLoader` (bounded LRU PNG cache with SHA-256 ETag), and pure-JVM `NotificationMirrorEngine` enforcing `OwnerMasterSwitches.notifications` (`403 FEATURE_DISABLED_BY_OWNER`), `PERMISSION_DENIED`, `409 NOTIFICATION_NOT_CLEARABLE`, `422 NOTIFICATION_ACTION_UNSUPPORTED`, `RemoteInput` inline reply execution, and WS `notification.posted` / `notification.updated` / `notification.removed` (`remote_dismissed` tagging).
+
+### 3. Task S-13 — Battery Monitoring & Protection (`:feature-battery` + `:app`)
+- Implemented `BatteryReceiver` (`ACTION_BATTERY_CHANGED`, `ACTION_POWER_CONNECTED`/`DISCONNECTED`, `ACTION_POWER_SAVE_MODE_CHANGED`, API 29+ `PowerManager.currentThermalStatus`), `SharedPrefsBatteryConfigStore`, `AndroidBatteryLocalNotifier` (strictly dismissible `setOngoing(false)` warning notification on `synkro_battery_alerts_channel`; never locks phone or blocks emergency calls), and pure-JVM `BatteryMonitorEngine`.
+- Emits deduplicated `battery.changed` and hysteresis/cooldown-guarded `battery.alert` (`low`, `critical`, `high_temperature`, `recovered`) WS events, applies/clears `StreamSessionManager` caps via `BatteryPowerSaveHooks`, and exposes `periodicLocationPausedByBatterySaver: StateFlow<Boolean>` for M4 location integration.
+
+### 4. Task S-14 — Connectivity Monitoring & Guarded Radio Control (`:feature-connectivity` + `:app`)
+- Implemented `ConnectivityMonitor` (`ConnectivityManager.NetworkCallback` with 300ms debounce, `NetworkCapabilities`, Wi-Fi/Cellular/VPN probes), `TailscaleDetector` (`100.64.0.0/10` CGNAT IPv4 + `tailscale0`/`tun*` interface detection), `ShizukuRadioCommandExecutor` (`IShizukuService.newProcess` executing `/system/bin/svc wifi|data enable|disable`), and pure-JVM `ConnectivityEngine`.
+- Emits deduplicated `connectivity.changed` WS events and enforces all three radio-toggle guards: owner switch (`403 FEATURE_DISABLED_BY_OWNER`, default OFF), active authorized Shizuku (`501 PRIVILEGE_REQUIRED`), and sole-radio safety guard (`409 RADIO_SAFETY_BLOCKED` unless `force: true`).
+
+### 5. App Wiring & Verification
+- Wired all M3 controllers, monitors, and hooks into `ServerModule.kt` and `SynkroCoreService.kt` (start/stop lifecycle + kill-switch cleanup).
+- Added unit tests in `core-server` (`M3ContractFixturesAndRoutesTest`), `feature-notifications` (`NotificationMirrorEngineTest`), `feature-battery` (`BatteryMonitorEngineTest`), and `feature-connectivity` (`ConnectivityEngineTest`).
+- Verified `python3 shared/scripts/validate_contracts.py` (all 11 schemas, 47 JSON fixtures, OpenAPI 3.1, and SBSP/1 fixtures passed), XML manifest/resource parsing, and Kotlin import/API-guard audit (`minSdk=29` / `targetSdk=35`). Local sandbox lacks a `gradle` binary; full Gradle compilation and unit tests run in Android Server CI.

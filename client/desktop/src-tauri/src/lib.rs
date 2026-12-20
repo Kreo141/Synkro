@@ -23,14 +23,16 @@ pub mod viewport;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use base64::Engine as _;
 use tokio::sync::{mpsc, watch, RwLock};
 
 use crate::auth::keystore::{CredentialStore, KeyringCredentialStore};
 use crate::auth::manager::AuthManager;
 use crate::auth::AuthState;
 use crate::contracts::{
-    CapabilitiesSnapshot, ClientOs, CreateStreamSessionRequest, DeviceStatus,
-    StreamSessionResponse, SYNKRO_DEFAULT_API_PORT,
+    BatteryConfig, BatteryStatus, CapabilitiesSnapshot, ClientOs, ConnectivityStatus,
+    CreateStreamSessionRequest, DeviceStatus, NotificationActionRequest, NotificationListResponse,
+    RadioToggleRequest, StreamSessionResponse, SYNKRO_DEFAULT_API_PORT,
 };
 use crate::mirror::{MirrorSessionManager, MirrorStartResult};
 use crate::net::http::{SynkroClientError, SynkroHttpClient};
@@ -91,13 +93,16 @@ struct DeviceRuntimeHandle {
     ws_shutdown_tx: Option<watch::Sender<bool>>,
 }
 
+const MAX_ICON_CACHE_ENTRIES: usize = 256;
+
 /// Shared application state managing paired devices, auth managers, WebSocket event loops,
-/// and the native mirror subprocess controller.
+/// cached notification package icons, and the native mirror subprocess controller.
 pub struct DesktopAppState {
     pub sync: SyncManager,
     pub mirror: MirrorSessionManager,
     store: Arc<KeyringCredentialStore>,
     devices: RwLock<HashMap<String, DeviceRuntimeHandle>>,
+    icon_cache: RwLock<HashMap<(String, String), String>>,
 }
 
 impl Default for DesktopAppState {
@@ -114,6 +119,7 @@ impl DesktopAppState {
             mirror: MirrorSessionManager::new(),
             store: Arc::new(KeyringCredentialStore::default()),
             devices: RwLock::new(HashMap::new()),
+            icon_cache: RwLock::new(HashMap::new()),
         }
     }
 
@@ -268,6 +274,7 @@ impl DesktopAppState {
         auth.revoke_self().await?;
         self.devices.write().await.remove(device_id);
         self.sync.remove_profile(device_id).await;
+        self.clear_device_icon_cache(device_id).await;
         Ok(())
     }
 
@@ -277,7 +284,177 @@ impl DesktopAppState {
         let _ = self.disconnect_device_events(device_id).await;
         self.devices.write().await.remove(device_id);
         self.sync.remove_profile(device_id).await;
+        self.clear_device_icon_cache(device_id).await;
         let _ = self.store.delete(device_id);
+    }
+
+    async fn clear_device_icon_cache(&self, device_id: &str) {
+        self.icon_cache
+            .write()
+            .await
+            .retain(|(dev_id, _), _| dev_id != device_id);
+    }
+
+    // -----------------------------------------------------------------------
+    // Milestone 3 — Notifications, Battery & Connectivity (`C-11`, `C-12`)
+    // -----------------------------------------------------------------------
+
+    pub async fn list_notifications(
+        &self,
+        device_id: &str,
+        include_ongoing: bool,
+    ) -> Result<NotificationListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.list_notifications(&token, include_ongoing).await }
+        })
+        .await
+    }
+
+    pub async fn dismiss_notification(
+        &self,
+        device_id: &str,
+        notification_key: &str,
+    ) -> Result<(), SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let key = notification_key.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let key = key.clone();
+            async move { client.dismiss_notification(&token, &key).await }
+        })
+        .await
+    }
+
+    pub async fn dismiss_all_notifications(&self, device_id: &str) -> Result<(), SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.dismiss_all_notifications(&token).await }
+        })
+        .await
+    }
+
+    pub async fn invoke_notification_action(
+        &self,
+        device_id: &str,
+        notification_key: &str,
+        action_id: &str,
+        reply_text: Option<String>,
+    ) -> Result<(), SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let key = notification_key.to_owned();
+        let action = action_id.to_owned();
+        let req = reply_text.map(|text| NotificationActionRequest {
+            reply_text: Some(text),
+        });
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let key = key.clone();
+            let action = action.clone();
+            let req = req.clone();
+            async move {
+                client
+                    .invoke_notification_action(&token, &key, &action, req.as_ref())
+                    .await
+            }
+        })
+        .await
+    }
+
+    pub async fn fetch_notification_icon(
+        &self,
+        device_id: &str,
+        package_name: &str,
+    ) -> Result<String, SynkroClientError> {
+        let cache_key = (device_id.to_owned(), package_name.to_owned());
+        if let Some(cached) = self.icon_cache.read().await.get(&cache_key).cloned() {
+            return Ok(cached);
+        }
+
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let pkg = package_name.to_owned();
+        let png_bytes = auth
+            .execute_with_auth(|token| {
+                let client = Arc::clone(&http);
+                let pkg = pkg.clone();
+                async move { client.fetch_notification_icon(&token, &pkg).await }
+            })
+            .await?;
+
+        let data_url = format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+        );
+
+        let mut cache = self.icon_cache.write().await;
+        if cache.len() >= MAX_ICON_CACHE_ENTRIES {
+            cache.clear();
+        }
+        cache.insert(cache_key, data_url.clone());
+        Ok(data_url)
+    }
+
+    pub async fn get_battery(&self, device_id: &str) -> Result<BatteryStatus, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.get_battery(&token).await }
+        })
+        .await
+    }
+
+    pub async fn get_battery_config(
+        &self,
+        device_id: &str,
+    ) -> Result<BatteryConfig, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.get_battery_config(&token).await }
+        })
+        .await
+    }
+
+    pub async fn update_battery_config(
+        &self,
+        device_id: &str,
+        config: BatteryConfig,
+    ) -> Result<BatteryConfig, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let cfg = config.clone();
+            async move { client.update_battery_config(&token, &cfg).await }
+        })
+        .await
+    }
+
+    pub async fn get_connectivity(
+        &self,
+        device_id: &str,
+    ) -> Result<ConnectivityStatus, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.get_connectivity(&token).await }
+        })
+        .await
+    }
+
+    pub async fn toggle_radio(
+        &self,
+        device_id: &str,
+        request: RadioToggleRequest,
+    ) -> Result<ConnectivityStatus, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.toggle_radio(&token, &req).await }
+        })
+        .await
     }
 
     pub async fn start_mirror_session(
@@ -572,6 +749,134 @@ async fn set_mirror_screen_off(
 }
 
 #[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_notifications(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    include_ongoing: Option<bool>,
+) -> Result<NotificationListResponse, String> {
+    state
+        .list_notifications(&device_id, include_ongoing.unwrap_or(true))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn dismiss_notification(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    notification_key: String,
+) -> Result<(), String> {
+    state
+        .dismiss_notification(&device_id, &notification_key)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn dismiss_all_notifications(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<(), String> {
+    state
+        .dismiss_all_notifications(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn invoke_notification_action(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    notification_key: String,
+    action_id: String,
+    reply_text: Option<String>,
+) -> Result<(), String> {
+    state
+        .invoke_notification_action(&device_id, &notification_key, &action_id, reply_text)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn fetch_notification_icon(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    package_name: String,
+) -> Result<String, String> {
+    state
+        .fetch_notification_icon(&device_id, &package_name)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_battery(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<BatteryStatus, String> {
+    state
+        .get_battery(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_battery_config(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<BatteryConfig, String> {
+    state
+        .get_battery_config(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn update_battery_config(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    config: BatteryConfig,
+) -> Result<BatteryConfig, String> {
+    state
+        .update_battery_config(&device_id, config)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_connectivity(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<ConnectivityStatus, String> {
+    state
+        .get_connectivity(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn toggle_radio(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: RadioToggleRequest,
+) -> Result<ConnectivityStatus, String> {
+    state
+        .toggle_radio(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::Manager as _;
@@ -612,6 +917,16 @@ pub fn run() {
             request_mirror_keyframe,
             set_mirror_screen_off,
             update_mirror_session,
+            list_notifications,
+            dismiss_notification,
+            dismiss_all_notifications,
+            invoke_notification_action,
+            fetch_notification_icon,
+            get_battery,
+            get_battery_config,
+            update_battery_config,
+            get_connectivity,
+            toggle_radio,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Synkro Desktop Tauri application");

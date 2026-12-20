@@ -1,8 +1,10 @@
 package com.synkro.server.feature.connectivity
 
+import com.synkro.server.core.server.http.ConnectivityController
+
 /**
- * Scaffold stub for NetworkCallback monitor, Tailscale TUN detector, and optional
- * Shizuku-gated radio controller with sole-radio safety guard.
- * Full implementation is scheduled for Milestone 3 (Task S-14).
+ * Entry-point contract for `:feature-connectivity` (Task S-14):
+ * monitors Wi-Fi, Cellular, and Tailscale TUN connectivity via NetworkCallback
+ * and provides optional Shizuku-gated radio toggles with sole-radio safety guard.
  */
-interface ConnectivityFeature
+interface ConnectivityFeature : ConnectivityController

@@ -4,6 +4,9 @@ import com.synkro.server.core.events.SynkroEventBus
 import com.synkro.server.core.server.auth.ChallengeService
 import com.synkro.server.core.server.auth.PairingService
 import com.synkro.server.core.server.auth.TokenService
+import com.synkro.server.core.server.contract.BatteryConfig
+import com.synkro.server.core.server.contract.BatteryStatus
+import com.synkro.server.core.server.contract.ConnectivityStatus
 import com.synkro.server.core.server.contract.ContractConstants
 import com.synkro.server.core.server.contract.ErrorBody
 import com.synkro.server.core.server.contract.ErrorCategory
@@ -11,6 +14,9 @@ import com.synkro.server.core.server.contract.ErrorCodes
 import com.synkro.server.core.server.contract.ErrorEnvelope
 import com.synkro.server.core.server.contract.HealthResponse
 import com.synkro.server.core.server.contract.HealthStatus
+import com.synkro.server.core.server.contract.NotificationActionRequest
+import com.synkro.server.core.server.contract.NotificationListResponse
+import com.synkro.server.core.server.contract.RadioToggleRequest
 import com.synkro.server.core.server.contract.SynkroJson
 import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.stream.UnimplementedStreamBackendProvider
@@ -83,10 +89,60 @@ data class SynkroServerDependencies(
         backendProvider = UnimplementedStreamBackendProvider(),
         clock = config.clock,
     ),
+    val notificationsController: NotificationsController = UnconfiguredNotificationsController,
+    val batteryController: BatteryController = UnconfiguredBatteryController,
+    val connectivityController: ConnectivityController = UnconfiguredConnectivityController,
     val wsEndpointConfig: WsEndpointConfig = WsEndpointConfig(),
     val commandCancelHandler: CommandCancelHandler = CommandCancelHandler { _, _ -> },
     val additionalApiV1Routes: Route.() -> Unit = {},
 )
+
+private object UnconfiguredNotificationsController : NotificationsController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Notifications controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun listNotifications(includeOngoing: Boolean): NotificationListResponse = fail()
+    override suspend fun getAppIcon(packageName: String): NotificationIcon? = fail()
+    override suspend fun dismissNotification(notificationKey: String) = fail()
+    override suspend fun dismissAllNotifications() = fail()
+    override suspend fun invokeAction(
+        notificationKey: String,
+        actionId: String,
+        request: NotificationActionRequest,
+    ) = fail()
+}
+
+private object UnconfiguredBatteryController : BatteryController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Battery controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun getBatteryStatus(): BatteryStatus = fail()
+    override suspend fun getBatteryConfig(): BatteryConfig = fail()
+    override suspend fun updateBatteryConfig(config: BatteryConfig): BatteryConfig = fail()
+}
+
+private object UnconfiguredConnectivityController : ConnectivityController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Connectivity controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun getConnectivity(): ConnectivityStatus = fail()
+    override suspend fun toggleRadio(request: RadioToggleRequest): ConnectivityStatus = fail()
+}
 
 private val RequestIdKey: AttributeKey<String> = AttributeKey("SynkroRequestId")
 private val logger = LoggerFactory.getLogger("SynkroServer")
@@ -266,6 +322,21 @@ fun Application.configureSynkroServer(deps: SynkroServerDependencies) {
             configureStreamRoutes(
                 tokenService = deps.tokenService,
                 streamSessionManager = deps.streamSessionManager,
+            )
+
+            configureNotificationRoutes(
+                tokenService = deps.tokenService,
+                controller = deps.notificationsController,
+            )
+
+            configureBatteryRoutes(
+                tokenService = deps.tokenService,
+                controller = deps.batteryController,
+            )
+
+            configureConnectivityRoutes(
+                tokenService = deps.tokenService,
+                controller = deps.connectivityController,
             )
 
             deps.additionalApiV1Routes(this)

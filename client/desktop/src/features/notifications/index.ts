@@ -1,11 +1,20 @@
 /**
  * Feature module: Notifications (Live notification center, dismiss, RemoteInput inline reply).
- * Scheduled for implementation in Task C-11.
+ * Implemented in Task C-11.
  */
-import type { NotificationItem } from "../../contracts/v1.ts";
-
-export interface NotificationsState {
-  items: NotificationItem[];
-}
-
 export const NOTIFICATIONS_FEATURE_ID = "notifications" as const;
+
+export {
+  NotificationCenterPanel,
+  type NotificationCenterPanelProps,
+} from "./NotificationCenterPanel.tsx";
+export {
+  createNotificationsStore,
+  filterNotifications,
+  sortNotificationsNewestFirst,
+  upsertNotification,
+  useNotificationsStore,
+  type NotificationActionFeedback,
+  type NotificationsStore,
+  type NotificationsStoreState,
+} from "./store.ts";

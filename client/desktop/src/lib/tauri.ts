@@ -7,13 +7,18 @@ import { listen } from "@tauri-apps/api/event";
 import {
   SYNKRO_CONTRACT_VERSION,
   SYNKRO_SBSP_PROTOCOL,
+  type BatteryConfig,
+  type BatteryStatus,
   type CapabilitiesSnapshot,
   type ClientOs,
+  type ConnectivityStatus,
   type CreateStreamSessionRequest,
   type PatchStreamSessionRequest,
   type DeviceStatus,
   type ErrorBody,
   type HealthResponse,
+  type NotificationListResponse,
+  type RadioToggleRequest,
   type StreamSessionResponse,
   type WsAuthOkPayload,
   type WsEnvelope,
@@ -183,6 +188,30 @@ export interface DesktopTransport {
   requestMirrorKeyframe(): Promise<void>;
   updateMirrorSession(request: PatchStreamSessionRequest): Promise<StreamSessionResponse>;
   setMirrorScreenOff(turnScreenOff: boolean): Promise<StreamSessionResponse>;
+  listNotifications(
+    deviceId: string,
+    includeOngoing?: boolean,
+  ): Promise<NotificationListResponse>;
+  dismissNotification(deviceId: string, notificationKey: string): Promise<void>;
+  dismissAllNotifications(deviceId: string): Promise<void>;
+  invokeNotificationAction(
+    deviceId: string,
+    notificationKey: string,
+    actionId: string,
+    replyText?: string | null,
+  ): Promise<void>;
+  fetchNotificationIcon(deviceId: string, packageName: string): Promise<string>;
+  getBattery(deviceId: string): Promise<BatteryStatus>;
+  getBatteryConfig(deviceId: string): Promise<BatteryConfig>;
+  updateBatteryConfig(
+    deviceId: string,
+    config: BatteryConfig,
+  ): Promise<BatteryConfig>;
+  getConnectivity(deviceId: string): Promise<ConnectivityStatus>;
+  toggleRadio(
+    deviceId: string,
+    request: RadioToggleRequest,
+  ): Promise<ConnectivityStatus>;
   listenDeviceEvents(
     handler: (envelope: DeviceEventEnvelope) => void,
   ): Promise<() => void>;
@@ -397,6 +426,106 @@ class TauriDesktopTransport implements DesktopTransport {
     return invoke<StreamSessionResponse>("set_mirror_screen_off", {
       turnScreenOff,
     });
+  }
+
+  async listNotifications(
+    deviceId: string,
+    includeOngoing = true,
+  ): Promise<NotificationListResponse> {
+    if (!this.isNativeTauri()) {
+      return { items: [] };
+    }
+    return invoke<NotificationListResponse>("list_notifications", {
+      deviceId,
+      includeOngoing,
+    });
+  }
+
+  async dismissNotification(
+    deviceId: string,
+    notificationKey: string,
+  ): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("dismiss_notification", { deviceId, notificationKey });
+  }
+
+  async dismissAllNotifications(deviceId: string): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("dismiss_all_notifications", { deviceId });
+  }
+
+  async invokeNotificationAction(
+    deviceId: string,
+    notificationKey: string,
+    actionId: string,
+    replyText?: string | null,
+  ): Promise<void> {
+    if (!this.isNativeTauri()) {
+      return;
+    }
+    await invoke<void>("invoke_notification_action", {
+      deviceId,
+      notificationKey,
+      actionId,
+      replyText: replyText ?? null,
+    });
+  }
+
+  async fetchNotificationIcon(
+    deviceId: string,
+    packageName: string,
+  ): Promise<string> {
+    if (!this.isNativeTauri()) {
+      throw new Error(
+        "Notification icons require the native Tauri desktop runtime.",
+      );
+    }
+    return invoke<string>("fetch_notification_icon", { deviceId, packageName });
+  }
+
+  async getBattery(deviceId: string): Promise<BatteryStatus> {
+    if (!this.isNativeTauri()) {
+      throw new Error("Battery telemetry requires the native Tauri desktop runtime.");
+    }
+    return invoke<BatteryStatus>("get_battery", { deviceId });
+  }
+
+  async getBatteryConfig(deviceId: string): Promise<BatteryConfig> {
+    if (!this.isNativeTauri()) {
+      throw new Error("Battery config requires the native Tauri desktop runtime.");
+    }
+    return invoke<BatteryConfig>("get_battery_config", { deviceId });
+  }
+
+  async updateBatteryConfig(
+    deviceId: string,
+    config: BatteryConfig,
+  ): Promise<BatteryConfig> {
+    if (!this.isNativeTauri()) {
+      throw new Error("Updating battery config requires the native Tauri desktop runtime.");
+    }
+    return invoke<BatteryConfig>("update_battery_config", { deviceId, config });
+  }
+
+  async getConnectivity(deviceId: string): Promise<ConnectivityStatus> {
+    if (!this.isNativeTauri()) {
+      throw new Error("Connectivity telemetry requires the native Tauri desktop runtime.");
+    }
+    return invoke<ConnectivityStatus>("get_connectivity", { deviceId });
+  }
+
+  async toggleRadio(
+    deviceId: string,
+    request: RadioToggleRequest,
+  ): Promise<ConnectivityStatus> {
+    if (!this.isNativeTauri()) {
+      throw new Error("Radio toggles require the native Tauri desktop runtime.");
+    }
+    return invoke<ConnectivityStatus>("toggle_radio", { deviceId, request });
   }
 
   async listenDeviceEvents(

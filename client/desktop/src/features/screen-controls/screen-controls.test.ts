@@ -94,6 +94,26 @@ function createMirrorMockTransport(
       ...SAMPLE_SESSION,
       turn_screen_off: turnScreenOff,
     }),
+    listNotifications: async () => ({ items: [] }),
+    dismissNotification: async () => {},
+    dismissAllNotifications: async () => {},
+    invokeNotificationAction: async () => {},
+    fetchNotificationIcon: async () => "data:image/png;base64,",
+    getBattery: async () => {
+      throw new Error("unused");
+    },
+    getBatteryConfig: async () => {
+      throw new Error("unused");
+    },
+    updateBatteryConfig: async () => {
+      throw new Error("unused");
+    },
+    getConnectivity: async () => {
+      throw new Error("unused");
+    },
+    toggleRadio: async () => {
+      throw new Error("unused");
+    },
     listenDeviceEvents: async () => () => {},
     listenMirrorEvents: async () => () => {},
     ...overrides,

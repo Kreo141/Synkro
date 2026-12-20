@@ -136,7 +136,7 @@ Each task is sized for a single focused agent session (**XS**: 1 file, **S**: 1�
 
 ## Milestone 2: Remote Screen Streaming & Control (Primary MVP)
 
-**Checkpoint 3 implemented, IG-2 open.** S-07–S-09 and C-07–C-09 provided the primary pipeline. The owner confirmed smooth primary streaming at `bc4ab29` on an Infinix X6853 (Android 16) with Linux. S-10, S-11 and C-10 add the fallback and control paths. See [Android](../server/android/IMPLEMENTATION.md) and [desktop](../client/desktop/IMPLEMENTATION.md) for verification and limitations.
+**Owner approved proceeding to Milestone 3** after confirming primary Shizuku streaming at `bc4ab29` and MediaProjection consent + live video at `6edc360` on Infinix X6853 (Android 16) with Linux. S-07–S-11 and C-07–C-10 are implemented; remaining full-matrix `IG-2` hardware checks (multi-OEM Pixel/Samsung/Xiaomi matrix, 60-minute soak, and 240 FPS glass-to-glass camera timing) remain tracked in [IG2_VERIFICATION_RUNBOOK.md](IG2_VERIFICATION_RUNBOOK.md) for M6 (`I-07`/`I-08`). See [Android](../server/android/IMPLEMENTATION.md) and [desktop](../client/desktop/IMPLEMENTATION.md) for details.
 
 ### Android Server Track
 - **Task S-07 (M):** Implement `SBSP/1` TLS `:8444` framed server, single-use `stream_token` handshake, congestion frame-dropper, and `/api/v1/stream/sessions` REST lifecycle. *(Deps: S-05, S-06)*
@@ -159,14 +159,16 @@ Each task is sized for a single focused agent session (**XS**: 1 file, **S**: 1�
 
 ## Milestone 3: Notifications, Battery Protection & Connectivity Resilience
 
+**Implementation complete (`S-12`, `S-13`, `S-14`, `C-11`, `C-12`), `IG-3` open pending CI & live hardware verification.**
+
 ### Android Server Track
-- **Task S-12 (M):** Implement `SynkroNotificationListenerService`, `GET/DELETE /notifications`, icon cache (`/notifications/icons/{pkg}`), `RemoteInput` reply execution, Android 15 sensitive-notification detection, and WS `notification.*` events. *(Deps: S-05, S-06)*
-- **Task S-13 (S):** Implement `BatteryReceiver`, `GET /battery`, `GET/PUT /battery/config`, dismissible low-battery/thermal alerts, and Synkro internal power-saver hooks (cap FPS/dimension, pause location). *(Deps: S-05, S-07)*
-- **Task S-14 (M):** Implement `ConnectivityMonitor` (`NetworkCallback`, Tailscale TUN/IP detection), `GET /connectivity`, WS `connectivity.changed`, and optional Shizuku-gated `POST /connectivity/radio` with sole-radio safety guard. *(Deps: S-05, S-06)*
+- [x] **Task S-12 (M):** Implement `SynkroNotificationListenerService`, `GET/DELETE /notifications`, icon cache (`/notifications/icons/{pkg}`), `RemoteInput` reply execution, Android 15 sensitive-notification detection, and WS `notification.*` events. *(Deps: S-05, S-06)*
+- [x] **Task S-13 (S):** Implement `BatteryReceiver`, `GET /battery`, `GET/PUT /battery/config`, dismissible low-battery/thermal alerts, and Synkro internal power-saver hooks (cap FPS/dimension, pause location). *(Deps: S-05, S-07)*
+- [x] **Task S-14 (M):** Implement `ConnectivityMonitor` (`NetworkCallback`, Tailscale TUN/IP detection), `GET /connectivity`, WS `connectivity.changed`, and optional Shizuku-gated `POST /connectivity/radio` with sole-radio safety guard. *(Deps: S-05, S-06)*
 
 ### Desktop Client Track
-- **Task C-11 (M):** Build Notification Center panel (live feed, cached app icons, dismiss single/all, inline `RemoteInput` reply box, optional native OS toast forwarding). *(Deps: C-05)*
-- **Task C-12 (S):** Build Battery & Connectivity telemetry panel (live gauge, temperature, alert threshold config, Synkro power-saver settings, Tailscale/Wi-Fi/Cellular indicator, guarded radio toggle). *(Deps: C-05)*
+- [x] **Task C-11 (M):** Build Notification Center panel (live feed, cached app icons, dismiss single/all, inline `RemoteInput` reply box, optional native OS toast forwarding). *(Deps: C-05)*
+- [x] **Task C-12 (S):** Build Battery & Connectivity telemetry panel (live gauge, temperature, alert threshold config, Synkro power-saver settings, Tailscale/Wi-Fi/Cellular indicator, guarded radio toggle). *(Deps: C-05)*
 
 ### Checkpoint IG-3: Milestone 3 Integration Gate
 - [ ] **Task I-03:** Verify notification sync/dismiss/reply latency <1s, battery threshold alerts + power-save throttling, and 12-hour Android Doze/idle battery drain test (≤ 1.5%/hr).
