@@ -1,5 +1,6 @@
 package com.synkro.server.core.server.stream
 
+import com.synkro.server.core.events.InMemorySynkroEventBus
 import com.synkro.server.core.events.PublishedEvent
 import com.synkro.server.core.events.contract.WsEventTypes
 import com.synkro.server.core.events.contract.WsTopic
@@ -35,6 +36,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.delay
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.decodeFromJsonElement
@@ -62,7 +65,7 @@ class StreamRoutesAndLifecycleTest {
         var initialState: StreamSessionState = StreamSessionState.READY,
     ) : StreamBackendAdapter {
         override val supportedFlags: Int = SbspProtocol.FEATURE_H265
-        override val inputCapabilities: Int = SbspProtocol.CAP_ALL_SHIZUKU
+        override var inputCapabilities: Int = SbspProtocol.CAP_ALL_SHIZUKU
 
         var lastCallbacks: StreamBackendCallbacks? = null
         val keyframeCalls = AtomicInteger(0)
@@ -306,6 +309,23 @@ class StreamRoutesAndLifecycleTest {
             // Owner approves MediaProjection consent -> transitions to READY and mints fresh 43-char token
             adapter.lastCallbacks!!.onConsentApproved(pending.sessionId, width = 720, height = 1600, rotation = 0)
 
+            // Stream events include the session ID. It must never suffice to obtain another
+            // client's token or to modify its approved session.
+            val other = harness.pairingService.completePairing(
+                PairRequest(harness.pairingService.openPairingWindow().pairingCode, "other", ClientOs.LINUX,
+                    TestEd25519KeyPair().publicKeyB64Url),
+            )
+            val path = "/api/v1/stream/sessions/${pending.sessionId}"
+            val otherAuth = "Bearer ${other.accessToken}"
+            assertEquals(HttpStatusCode.NotFound, client.get(path) { header(HttpHeaders.Authorization, otherAuth) }.status)
+            assertEquals(HttpStatusCode.NotFound, client.patch(path) {
+                header(HttpHeaders.Authorization, otherAuth)
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(PatchStreamSessionRequest(maxFps = 15)))
+            }.status)
+            assertEquals(HttpStatusCode.NotFound, client.post("$path/keyframe") { header(HttpHeaders.Authorization, otherAuth) }.status)
+            assertEquals(HttpStatusCode.NotFound, client.delete(path) { header(HttpHeaders.Authorization, otherAuth) }.status)
+
             val getReady = client.get("/api/v1/stream/sessions/${pending.sessionId}") {
                 header(HttpHeaders.Authorization, "Bearer ${paired.accessToken}")
             }
@@ -335,5 +355,73 @@ class StreamRoutesAndLifecycleTest {
         } finally {
             collectScope.cancel()
         }
+    }
+
+    @Test
+    fun `fallback denial timeout and abandoned grants release only their own resources`() = runTest {
+        val bus = InMemorySynkroEventBus()
+        val adapter = ControllableAdapter(StreamBackendMode.MEDIA_PROJECTION, StreamSessionState.AWAITING_DEVICE_CONSENT)
+        val manager = StreamSessionManager(bus, { adapter }, timerScope = this)
+        val events = mutableListOf<StreamStateEvent>()
+        backgroundScope.launch {
+            bus.events.collect { events += json.decodeFromJsonElement<StreamStateEvent>(it.envelope.payload) }
+        }
+        suspend fun create() = manager.createSession("owner", CreateStreamSessionRequest()).response.sessionId
+        val timeout = create()
+        delay(59_999)
+        assertTrue(adapter.stoppedIds.isEmpty())
+        delay(2)
+        assertEquals(listOf(timeout), adapter.stoppedIds)
+        assertEquals(ErrorCodes.STREAM_CONSENT_TIMEOUT, events.last().reason)
+        val denied = create()
+        val callbacks = checkNotNull(adapter.lastCallbacks)
+        callbacks.onConsentDenied(denied, ErrorCodes.STREAM_CONSENT_DENIED)
+        val abandoned = create()
+        callbacks.onConsentApproved(timeout, 720, 1280)
+        callbacks.onConsentApproved(denied, 720, 1280)
+        assertNull(manager.getSession(abandoned, "owner").streamToken)
+        delay(59_000)
+        callbacks.onConsentApproved(abandoned, 720, 1280)
+        delay(2_000)
+        assertNotNull(manager.getSession(abandoned, "owner").streamToken)
+        delay(28_001)
+        assertEquals(listOf(timeout, denied, abandoned), adapter.stoppedIds)
+        assertEquals(listOf(ErrorCodes.STREAM_CONSENT_TIMEOUT, ErrorCodes.STREAM_CONSENT_DENIED, "stream_token_expired"),
+            events.filter { it.state == StreamSessionState.FAILED }.map { it.reason })
+    }
+
+    @Test
+    fun `claimed fallback survives deadlines and late denial until its own client is revoked`() = runTest {
+        val adapter = ControllableAdapter(StreamBackendMode.MEDIA_PROJECTION, StreamSessionState.AWAITING_DEVICE_CONSENT)
+        adapter.inputCapabilities = 0
+        val manager = StreamSessionManager(InMemorySynkroEventBus(), { adapter }, timerScope = this)
+        val pending = manager.createSession("owner", CreateStreamSessionRequest()).response
+        assertEquals(false, pending.inputEnabled)
+        val id = pending.sessionId
+        adapter.inputCapabilities = SbspProtocol.CAP_TOUCH
+        adapter.lastCallbacks!!.onConsentApproved(id, 720, 1280)
+        val ready = manager.getSession(id, "owner")
+        assertTrue(ready.inputEnabled)
+        val token = AuthCrypto.decodeBase64Url(ready.streamToken!!)!!
+        assertTrue(manager.claimStreamToken(token) is TokenClaimResult.Claimed)
+        adapter.lastCallbacks!!.onConsentDenied(id, ErrorCodes.STREAM_CONSENT_DENIED)
+        manager.onClientRevoked("other")
+        delay(61_000)
+        assertEquals(StreamSessionState.STREAMING, manager.getSession(id, "owner").state)
+        manager.onClientRevoked("owner")
+        manager.onClientRevoked("owner")
+        assertEquals(listOf(id), adapter.stoppedIds)
+    }
+
+    @Test
+    fun `failed replacement cannot leave an abandoned projection running`() = runTest {
+        val adapter = ControllableAdapter(StreamBackendMode.MEDIA_PROJECTION, StreamSessionState.AWAITING_DEVICE_CONSENT)
+        var available = true
+        val manager = StreamSessionManager(InMemorySynkroEventBus(), { check(available); adapter }, timerScope = this)
+        val id = manager.createSession("owner", CreateStreamSessionRequest()).response.sessionId
+        available = false
+        val result = runCatching { manager.createSession("owner", CreateStreamSessionRequest(replaceExisting = true)) }
+        assertTrue(result.isFailure)
+        assertEquals(listOf(id), adapter.stoppedIds)
     }
 }

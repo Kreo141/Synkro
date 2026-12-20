@@ -347,8 +347,9 @@ class SbspStreamServer(
                 ),
             )
 
-            // Disable handshake read timeout for active streaming session.
-            runCatching { tlsSocket.soTimeout = 0 }
+            // SBSP clients ping every 2s. Release capture and restore power even
+            // when a broken network never delivers a TCP FIN.
+            tlsSocket.soTimeout = ACTIVE_READ_TIMEOUT_MS
 
             val writeLock = Any()
             val connectionScope = CoroutineScope(SupervisorJob(parentScope.coroutineContext[kotlinx.coroutines.Job]) + Dispatchers.IO)
@@ -365,7 +366,11 @@ class SbspStreamServer(
                 congestionDropTimeoutMs = congestionDropTimeoutMs,
             )
 
-            sessionManager.attachSink(claimed, sink)
+            if (!sessionManager.attachSink(claimed, sink)) {
+                sink.close()
+                connectionScope.cancel()
+                return
+            }
 
             val captureJob = connectionScope.launch {
                 runCatching {
@@ -440,15 +445,9 @@ class SbspStreamServer(
             is SbspMessage.InputKey,
             is SbspMessage.InputText,
             is SbspMessage.InputGlobalAction,
+            is SbspMessage.SetClipboard,
             -> {
                 dispatchInput(session, sink, envelope.seq, msg)
-            }
-
-            is SbspMessage.SetClipboard -> {
-                val status = runCatching {
-                    session.adapter.injectInput(session.sessionId, msg)
-                }.getOrDefault(SbspProtocol.INPUT_ACK_INJECT_FAILED)
-                sink.sendInputAck(envelope.seq, status)
             }
 
             else -> {
@@ -486,6 +485,7 @@ class SbspStreamServer(
         const val MIN_SEND_BUFFER_BYTES: Int = 256 * 1024 // 256 KiB
         const val MAX_SEND_BUFFER_BYTES: Int = 512 * 1024 // 512 KiB
         const val DEFAULT_SEND_BUFFER_SIZE_BYTES: Int = MIN_SEND_BUFFER_BYTES
+        private const val ACTIVE_READ_TIMEOUT_MS = 10_000
         const val DEFAULT_HANDSHAKE_TIMEOUT_MS: Int = 5_000
     }
 }

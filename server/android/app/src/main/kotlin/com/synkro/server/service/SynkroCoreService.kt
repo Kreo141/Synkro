@@ -15,6 +15,7 @@ import androidx.core.app.ServiceCompat
 import com.synkro.server.MainActivity
 import com.synkro.server.core.events.contract.WsShutdownReason
 import com.synkro.server.core.privileges.CapabilityRegistry
+import com.synkro.server.core.privileges.OwnerMasterSwitchesStore
 import com.synkro.server.core.privileges.ShizukuStateManager
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
@@ -48,6 +49,9 @@ class SynkroCoreService : Service() {
 
     @Inject
     lateinit var streamSessionManager: StreamSessionManager
+
+    @Inject
+    lateinit var ownerSwitches: OwnerMasterSwitchesStore
 
     @Inject
     lateinit var serverConfig: SynkroServerConfig
@@ -88,6 +92,13 @@ class SynkroCoreService : Service() {
 
         if (!notificationObserverStarted) {
             notificationObserverStarted = true
+            serviceScope.launch(Dispatchers.IO) {
+                ownerSwitches.switches.collect { switches ->
+                    if (!switches.screenStream) {
+                        streamSessionManager.stopAllActiveSessions(reason = "screen_stream_disabled")
+                    }
+                }
+            }
             serviceScope.launch {
                 wsSessionRegistry.activeSessionCount.collectLatest { count ->
                     updateNotification(connectedClients = count)

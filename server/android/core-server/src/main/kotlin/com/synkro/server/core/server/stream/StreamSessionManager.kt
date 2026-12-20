@@ -18,6 +18,14 @@ import com.synkro.server.core.server.contract.StreamStats
 import com.synkro.server.core.server.contract.SynkroJson
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonPrimitive
@@ -64,7 +72,7 @@ class ActiveStreamSession internal constructor(
     @Volatile internal var activeSink: StreamFrameSink? = null
 
     val effectiveInputEnabled: Boolean
-        get() = requestedInputEnabled && policyProvider.isScreenInputEnabled()
+        get() = requestedInputEnabled && policyProvider.isScreenInputEnabled() && adapter.inputCapabilities != 0
 
     fun snapshotStats(): StreamStats = StreamStats(
         encodedFrames = encodedFrames.get(),
@@ -77,7 +85,7 @@ class ActiveStreamSession internal constructor(
         val nowMs = clock.millis()
         val validToken = pendingTokenEncoded?.takeIf {
             val exp = pendingTokenExpiresAtMs
-            exp != null && nowMs <= exp
+            exp != null && nowMs < exp
         }
         val validExpiryIso = if (validToken != null) {
             pendingTokenExpiresAtMs?.let { DateTimeFormatter.ISO_INSTANT.format(Instant.ofEpochMilli(it)) }
@@ -127,77 +135,44 @@ class StreamSessionManager(
     private val streamPortProvider: () -> Int = { ContractConstants.DEFAULT_STREAM_PORT },
     private val clock: Clock = Clock.systemUTC(),
     private val tokenTtlMs: Long = DEFAULT_STREAM_TOKEN_TTL_MS,
+    private val timerScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
 ) {
+    private val creationMutex = Mutex()
     private val mutex = Mutex()
+    private var deadline: Job? = null
     private var currentSession: ActiveStreamSession? = null
 
     private val backendCallbacks = object : StreamBackendCallbacks {
         override suspend fun onConsentApproved(sessionId: String, width: Int, height: Int, rotation: Int) {
-            var stateEvent: StreamStateEvent? = null
             mutex.withLock {
                 val session = currentSession ?: return
-                if (session.sessionId != sessionId || session.state != StreamSessionState.AWAITING_DEVICE_CONSENT) {
-                    return
-                }
-                session.width = width.coerceAtLeast(0)
-                session.height = height.coerceAtLeast(0)
+                if (session.sessionId != sessionId || session.state != StreamSessionState.AWAITING_DEVICE_CONSENT) return
+                session.width = width
+                session.height = height
                 session.rotation = rotation
-                mintSingleUseToken(session)
                 session.state = StreamSessionState.READY
-                stateEvent = StreamStateEvent(
-                    sessionId = session.sessionId,
-                    state = StreamSessionState.READY,
-                    backend = session.adapter.mode,
-                    reason = null,
-                )
+                mintSingleUseToken(session)
+                publishStateChanged(StreamStateEvent(sessionId, session.state, session.adapter.mode))
             }
-            stateEvent?.let { publishStateChanged(it) }
         }
 
         override suspend fun onConsentDenied(sessionId: String, reason: String) {
-            var stateEvent: StreamStateEvent? = null
-            var adapterToStop: StreamBackendAdapter? = null
-            mutex.withLock {
-                val session = currentSession ?: return
-                if (session.sessionId != sessionId) return
-                session.state = StreamSessionState.FAILED
-                clearPendingToken(session)
-                currentSession = null
-                adapterToStop = session.adapter
-                stateEvent = StreamStateEvent(
-                    sessionId = session.sessionId,
-                    state = StreamSessionState.FAILED,
-                    backend = session.adapter.mode,
-                    reason = reason,
-                )
-            }
-            runCatching { adapterToStop?.stopSession(sessionId) }
-            stateEvent?.let { publishStateChanged(it) }
+            finish(sessionId, reason, failed = true, expected = StreamSessionState.AWAITING_DEVICE_CONSENT)
         }
 
         override suspend fun onFatalError(sessionId: String, sbspErrorCode: Int, reason: String) {
-            var sinkToClose: StreamFrameSink? = null
-            var adapterToStop: StreamBackendAdapter? = null
-            var stateEvent: StreamStateEvent? = null
-            mutex.withLock {
-                val session = currentSession ?: return
-                if (session.sessionId != sessionId) return
-                session.state = StreamSessionState.FAILED
-                clearPendingToken(session)
-                sinkToClose = session.activeSink
-                session.activeSink = null
-                adapterToStop = session.adapter
-                currentSession = null
-                stateEvent = StreamStateEvent(
-                    sessionId = session.sessionId,
-                    state = StreamSessionState.FAILED,
-                    backend = session.adapter.mode,
-                    reason = reason,
-                )
-            }
-            runCatching { sinkToClose?.sendStreamErrorAndClose(sbspErrorCode, reason) }
-            runCatching { adapterToStop?.stopSession(sessionId) }
-            stateEvent?.let { publishStateChanged(it) }
+            finish(sessionId, reason, sbspErrorCode, failed = true)
+        }
+    }
+
+    // Bind the deadline to both the session and the phase. A late timer cannot tear
+    // down an approved, claimed or replacement stream.
+    private fun scheduleDeadline(session: ActiveStreamSession, timeoutMs: Long, reason: String) {
+        deadline?.cancel()
+        val phase = session.state
+        deadline = timerScope.launch {
+            delay(timeoutMs)
+            finish(session.sessionId, reason, failed = true, expected = phase)
         }
     }
 
@@ -230,10 +205,14 @@ class StreamSessionManager(
             )
         }
 
-        var replacedSession: ActiveStreamSession? = null
-        var replacedSink: StreamFrameSink? = null
+        return creationMutex.withLock { createValidatedSession(clientId, request) }
+    }
 
-        val session: ActiveStreamSession = mutex.withLock {
+    private suspend fun createValidatedSession(
+        clientId: String,
+        request: CreateStreamSessionRequest,
+    ): CreateSessionOutcome {
+        val replacedId = mutex.withLock {
             val existing = currentSession
             if (existing != null && existing.state != StreamSessionState.STOPPED && existing.state != StreamSessionState.FAILED) {
                 if (!request.replaceExisting) {
@@ -247,17 +226,22 @@ class StreamSessionManager(
                         remediation = "Stop the active session first or retry with replace_existing: true.",
                     )
                 }
-                replacedSession = existing
-                replacedSink = existing.activeSink
-                existing.activeSink = null
-                existing.state = StreamSessionState.STOPPED
-                clearPendingToken(existing)
-                currentSession = null
             }
-
+            existing?.sessionId
+        }
+        // Release the previous display even if selecting/preparing its successor fails.
+        if (replacedId != null) {
+            finish(replacedId, "session_replaced", SbspProtocol.ERR_SESSION_REPLACED)
+        }
+        return mutex.withLock {
             val adapter = backendProvider.selectBackend(request.preferredBackend)
             val sessionId = "str_${UUID.randomUUID().toString().replace("-", "").take(24)}"
-            val prepared = adapter.prepareSession(sessionId, request, backendCallbacks)
+            val prepared = try {
+                adapter.prepareSession(sessionId, request, backendCallbacks)
+            } catch (failure: Throwable) {
+                withContext(NonCancellable) { runCatching { adapter.stopSession(sessionId) } }
+                throw failure
+            }
             val port = streamPortProvider().coerceIn(1, 65535)
             val createdAtIso = DateTimeFormatter.ISO_INSTANT.format(clock.instant())
 
@@ -279,56 +263,28 @@ class StreamSessionManager(
                 policyProvider = policyProvider,
             )
 
-            if (prepared.initialState == StreamSessionState.READY) {
+            currentSession = created
+            val awaiting = created.state == StreamSessionState.AWAITING_DEVICE_CONSENT
+            if (awaiting) {
+                scheduleDeadline(created, CONSENT_TIMEOUT_MS, ErrorCodes.STREAM_CONSENT_TIMEOUT)
+            } else {
                 mintSingleUseToken(created)
             }
-            currentSession = created
-            created
-        }
-
-        // Teardown replaced session outside lock so network/backend I/O never deadlocks mutex.
-        replacedSession?.let { old ->
-            runCatching {
-                replacedSink?.sendStreamErrorAndClose(SbspProtocol.ERR_SESSION_REPLACED, "Session replaced by new stream request")
-            }
-            runCatching { old.adapter.stopSession(old.sessionId) }
-            publishStateChanged(
-                StreamStateEvent(
-                    sessionId = old.sessionId,
-                    state = StreamSessionState.STOPPED,
-                    backend = old.adapter.mode,
-                    reason = "session_replaced",
-                ),
+            publishStateChanged(StreamStateEvent(sessionId, created.state, adapter.mode))
+            CreateSessionOutcome(
+                statusCode = if (awaiting) HttpStatusCode.Accepted else HttpStatusCode.Created,
+                response = created.toResponse(clock),
             )
         }
-
-        publishStateChanged(
-            StreamStateEvent(
-                sessionId = session.sessionId,
-                state = session.state,
-                backend = session.adapter.mode,
-                reason = null,
-            ),
-        )
-
-        val statusCode = if (session.state == StreamSessionState.AWAITING_DEVICE_CONSENT) {
-            HttpStatusCode.Accepted
-        } else {
-            HttpStatusCode.Created
-        }
-        return CreateSessionOutcome(
-            statusCode = statusCode,
-            response = session.toResponse(clock),
-        )
     }
 
-    suspend fun getSession(sessionId: String): StreamSessionResponse = mutex.withLock {
-        val session = requireActiveSessionLocked(sessionId)
-        session.toResponse(clock)
+    suspend fun getSession(sessionId: String, clientId: String): StreamSessionResponse = mutex.withLock {
+        requireActiveSessionLocked(sessionId, clientId).toResponse(clock)
     }
 
     suspend fun patchSession(
         sessionId: String,
+        clientId: String,
         patch: PatchStreamSessionRequest,
     ): StreamSessionResponse {
         val violations = patch.validate()
@@ -345,10 +301,10 @@ class StreamSessionManager(
             )
         }
 
-        val session = mutex.withLock { requireActiveSessionLocked(sessionId) }
+        val session = mutex.withLock { requireActiveSessionLocked(sessionId, clientId) }
         val updated = session.adapter.reconfigure(sessionId, patch)
         return mutex.withLock {
-            val active = requireActiveSessionLocked(sessionId)
+            val active = requireActiveSessionLocked(sessionId, clientId)
             active.width = updated.width
             active.height = updated.height
             active.maxFps = updated.maxFps
@@ -359,36 +315,13 @@ class StreamSessionManager(
         }
     }
 
-    suspend fun requestKeyframe(sessionId: String) {
-        val session = mutex.withLock { requireActiveSessionLocked(sessionId) }
+    suspend fun requestKeyframe(sessionId: String, clientId: String) {
+        val session = mutex.withLock { requireActiveSessionLocked(sessionId, clientId) }
         session.adapter.requestKeyframe(sessionId)
     }
 
-    suspend fun deleteSession(
-        sessionId: String,
-        sbspErrorCode: Int = SbspProtocol.ERR_OWNER_STOPPED,
-        reason: String = "stopped_by_client",
-    ) {
-        val (session, sink) = mutex.withLock {
-            val active = requireActiveSessionLocked(sessionId)
-            val s = active.activeSink
-            active.activeSink = null
-            active.state = StreamSessionState.STOPPED
-            clearPendingToken(active)
-            currentSession = null
-            active to s
-        }
-
-        runCatching { sink?.sendStreamErrorAndClose(sbspErrorCode, reason) }
-        runCatching { session.adapter.stopSession(session.sessionId) }
-        publishStateChanged(
-            StreamStateEvent(
-                sessionId = session.sessionId,
-                state = StreamSessionState.STOPPED,
-                backend = session.adapter.mode,
-                reason = reason,
-            ),
-        )
+    suspend fun deleteSession(sessionId: String, clientId: String) {
+        finish(sessionId, "stopped_by_client", SbspProtocol.ERR_OWNER_STOPPED, clientId = clientId)
     }
 
     suspend fun stopAllActiveSessions(
@@ -396,14 +329,44 @@ class StreamSessionManager(
         reason: String = "owner_kill_switch",
     ) {
         val activeId = mutex.withLock { currentSession?.sessionId } ?: return
-        runCatching { deleteSession(activeId, sbspErrorCode, reason) }
+        finish(activeId, reason, sbspErrorCode)
+    }
+
+    suspend fun onClientRevoked(clientId: String) {
+        val id = mutex.withLock { currentSession?.takeIf { it.clientId == clientId }?.sessionId } ?: return
+        finish(id, "client_revoked", SbspProtocol.ERR_OWNER_STOPPED)
+    }
+
+    // Detach exactly once. Never hold the state mutex across socket or service teardown.
+    private suspend fun finish(
+        sessionId: String,
+        reason: String,
+        sbspErrorCode: Int? = null,
+        failed: Boolean = false,
+        expected: StreamSessionState? = null,
+        clientId: String? = null,
+    ) = withContext(NonCancellable) {
+        val (session, sink) = mutex.withLock {
+            val active = if (clientId != null) requireActiveSessionLocked(sessionId, clientId)
+                else currentSession?.takeIf { it.sessionId == sessionId } ?: return@withContext
+            if (expected != null && expected != active.state) return@withContext
+            val sink = active.activeSink
+            active.activeSink = null
+            active.state = if (failed) StreamSessionState.FAILED else StreamSessionState.STOPPED
+            clearPendingToken(active)
+            currentSession = null
+            active to sink
+        }
+        runCatching { session.adapter.stopSession(sessionId) }
+        if (sbspErrorCode != null) runCatching { sink?.sendStreamErrorAndClose(sbspErrorCode, reason) }
+        publishStateChanged(StreamStateEvent(sessionId, session.state, session.adapter.mode, reason))
     }
 
     /**
      * Atomically claims a single-use 32-byte `stream_token` during SBSP/1 ClientHello validation.
      */
     suspend fun claimStreamToken(rawTokenBytes: ByteArray): TokenClaimResult {
-        var claimedEvent: StreamStateEvent? = null
+        var expiredId: String? = null
         val result: TokenClaimResult = mutex.withLock {
             val session = currentSession ?: return@withLock TokenClaimResult.InvalidToken
             val expected = session.pendingTokenBytes ?: return@withLock TokenClaimResult.InvalidToken
@@ -415,57 +378,33 @@ class StreamSessionManager(
             // Consume immediately on match (single-use regardless of expiration outcome).
             clearPendingToken(session)
 
-            if (clock.millis() > expiresAt) {
+            if (clock.millis() >= expiresAt) {
+                expiredId = session.sessionId
                 return@withLock TokenClaimResult.Expired
             }
 
             session.state = StreamSessionState.STREAMING
-            claimedEvent = StreamStateEvent(
-                sessionId = session.sessionId,
-                state = StreamSessionState.STREAMING,
-                backend = session.adapter.mode,
-                reason = null,
-            )
+            publishStateChanged(StreamStateEvent(session.sessionId, session.state, session.adapter.mode))
             TokenClaimResult.Claimed(session)
         }
-        claimedEvent?.let { publishStateChanged(it) }
+        expiredId?.let { finish(it, "stream_token_expired", failed = true, expected = StreamSessionState.READY) }
         return result
     }
 
-    internal suspend fun attachSink(session: ActiveStreamSession, sink: StreamFrameSink) {
+    internal suspend fun attachSink(session: ActiveStreamSession, sink: StreamFrameSink): Boolean =
         mutex.withLock {
-            if (currentSession?.sessionId == session.sessionId) {
-                session.activeSink = sink
-            }
+            if (currentSession !== session) return@withLock false
+            session.activeSink = sink
+            true
         }
-    }
 
     internal suspend fun onConnectionClosed(session: ActiveStreamSession) {
-        var shouldStopBackend = false
-        var stoppedEvent: StreamStateEvent? = null
-        mutex.withLock {
-            if (currentSession?.sessionId == session.sessionId && session.state == StreamSessionState.STREAMING) {
-                session.activeSink = null
-                session.state = StreamSessionState.STOPPED
-                currentSession = null
-                shouldStopBackend = true
-                stoppedEvent = StreamStateEvent(
-                    sessionId = session.sessionId,
-                    state = StreamSessionState.STOPPED,
-                    backend = session.adapter.mode,
-                    reason = "connection_closed",
-                )
-            }
-        }
-        if (shouldStopBackend) {
-            runCatching { session.adapter.stopSession(session.sessionId) }
-            stoppedEvent?.let { publishStateChanged(it) }
-        }
+        finish(session.sessionId, "connection_closed", expected = StreamSessionState.STREAMING)
     }
 
-    private fun requireActiveSessionLocked(sessionId: String): ActiveStreamSession {
+    private fun requireActiveSessionLocked(sessionId: String, clientId: String): ActiveStreamSession {
         val active = currentSession
-        if (active == null || active.sessionId != sessionId) {
+        if (active == null || active.sessionId != sessionId || active.clientId != clientId) {
             throw SynkroApiException(
                 httpStatus = HttpStatusCode.NotFound,
                 code = ErrorCodes.RESOURCE_NOT_FOUND,
@@ -482,9 +421,12 @@ class StreamSessionManager(
         session.pendingTokenBytes = raw
         session.pendingTokenEncoded = AuthCrypto.encodeBase64Url(raw)
         session.pendingTokenExpiresAtMs = clock.millis() + tokenTtlMs
+        scheduleDeadline(session, tokenTtlMs, "stream_token_expired")
     }
 
     private fun clearPendingToken(session: ActiveStreamSession) {
+        deadline?.cancel()
+        deadline = null
         session.pendingTokenBytes = null
         session.pendingTokenEncoded = null
         session.pendingTokenExpiresAtMs = null
@@ -500,6 +442,7 @@ class StreamSessionManager(
     }
 
     companion object {
+        const val CONSENT_TIMEOUT_MS = 60_000L
         const val DEFAULT_STREAM_TOKEN_TTL_MS: Long = 30_000L
     }
 }

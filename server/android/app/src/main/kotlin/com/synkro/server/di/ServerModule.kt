@@ -204,6 +204,7 @@ object ServerProvidesModule {
         refreshTokenRepository: RefreshTokenRepository,
         auditLogRepository: AuditLogRepository,
         wsSessionRegistry: WsSessionRegistry,
+        streamSessionManager: StreamSessionManager,
         clock: Clock,
     ): TokenService = TokenService(
         deviceId = config.deviceId,
@@ -211,7 +212,10 @@ object ServerProvidesModule {
         pairedClientRepository = pairedClientRepository,
         refreshTokenRepository = refreshTokenRepository,
         auditLogRepository = auditLogRepository,
-        revocationListener = wsSessionRegistry,
+        revocationListener = { clientId ->
+            streamSessionManager.onClientRevoked(clientId)
+            wsSessionRegistry.onClientRevoked(clientId)
+        },
         clock = clock,
     )
 

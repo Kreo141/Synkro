@@ -38,24 +38,24 @@ fun Route.configureStreamRoutes(
             route("/{sessionId}") {
                 get {
                     val sessionId = call.parameters["sessionId"] ?: ""
-                    call.respond(HttpStatusCode.OK, streamSessionManager.getSession(sessionId))
+                    call.respond(HttpStatusCode.OK, streamSessionManager.getSession(sessionId, call.authenticatedClient.clientId))
                 }
 
                 patch {
                     val sessionId = call.parameters["sessionId"] ?: ""
                     val patch = call.receive<PatchStreamSessionRequest>()
-                    call.respond(HttpStatusCode.OK, streamSessionManager.patchSession(sessionId, patch))
+                    call.respond(HttpStatusCode.OK, streamSessionManager.patchSession(sessionId, call.authenticatedClient.clientId, patch))
                 }
 
                 delete {
                     val sessionId = call.parameters["sessionId"] ?: ""
-                    streamSessionManager.deleteSession(sessionId)
+                    streamSessionManager.deleteSession(sessionId, call.authenticatedClient.clientId)
                     call.respond(HttpStatusCode.NoContent)
                 }
 
                 post("/keyframe") {
                     val sessionId = call.parameters["sessionId"] ?: ""
-                    streamSessionManager.requestKeyframe(sessionId)
+                    streamSessionManager.requestKeyframe(sessionId, call.authenticatedClient.clientId)
                     call.respond(HttpStatusCode.Accepted)
                 }
             }
