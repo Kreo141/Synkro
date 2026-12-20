@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -105,6 +106,10 @@ class DefaultCapabilityRegistry(
         if (!observing.compareAndSet(false, true)) {
             return
         }
+        scope.coroutineContext.job.invokeOnCompletion { observing.set(false) }
+        scope.launch {
+            AccessibilityBinding.service.collect { refreshAndNotify() }
+        }
         scope.launch {
             shizukuStateManager.state.collect {
                 refreshAndNotify()
@@ -123,7 +128,7 @@ class DefaultCapabilityRegistry(
         val switches = ownerSwitches.current()
         val shizukuReady = shizuku.binderActive && shizuku.authorized
 
-        val screenStream = evaluateScreenStream(switches, shizukuReady)
+        val screenStream = evaluateScreenStream(switches, shizukuReady, perms)
         val screenInput = evaluateScreenInput(switches, shizukuReady, perms)
         val notifications = evaluateNotifications(switches, perms)
         val sms = evaluateSms(switches, perms)
@@ -154,6 +159,7 @@ class DefaultCapabilityRegistry(
     private fun evaluateScreenStream(
         switches: OwnerSwitchesSnapshot,
         shizukuReady: Boolean,
+        perms: PermissionSnapshot,
     ): CapabilityEntry {
         if (!switches.screenStream) {
             return CapabilityEntry(
@@ -163,37 +169,31 @@ class DefaultCapabilityRegistry(
                 remediation = "Enable 'Screen Streaming' in Synkro on Android.",
             )
         }
-        return if (shizukuReady) {
-            CapabilityEntry(
-                status = FeatureStatus.AVAILABLE,
-                degraded = false,
-                details = buildJsonObject {
-                    put("backend", "shizuku_scrcpy")
-                    put(
-                        "supported_codecs",
-                        buildJsonArray {
-                            add(JsonPrimitive("h264"))
-                            add(JsonPrimitive("h265"))
-                        },
-                    )
-                },
-                remediation = null,
-            )
-        } else {
-            CapabilityEntry(
-                status = FeatureStatus.AVAILABLE,
-                degraded = true,
-                details = buildJsonObject {
-                    put("backend", "media_projection")
-                    put(
-                        "supported_codecs",
-                        buildJsonArray { add(JsonPrimitive("h264")) },
-                    )
-                    put("requires_consent_each_session", true)
-                },
-                remediation = "Start and authorize Shizuku for unattended low-latency streaming; fallback MediaProjection requires an on-device tap each session.",
-            )
+        // scrcpy selects its own system encoder. App-process probes only govern MediaProjection.
+        val codecs = if (shizukuReady) setOf("h264", "h265") else perms.projectionCodecs
+        val status = when {
+            codecs.isEmpty() -> FeatureStatus.UNSUPPORTED_ON_OS
+            !shizukuReady && !perms.canNotifyScreenConsent -> FeatureStatus.PERMISSION_REQUIRED
+            else -> FeatureStatus.AVAILABLE
         }
+        return CapabilityEntry(
+            status = status,
+            degraded = !shizukuReady,
+            details = buildJsonObject {
+                put("backend", if (shizukuReady) "shizuku_scrcpy" else "media_projection")
+                put("supported_codecs", buildJsonArray {
+                    codecs.forEach { add(JsonPrimitive(it)) }
+                })
+                if (!shizukuReady) put("requires_consent_each_session", true)
+            },
+            remediation = when {
+                status == FeatureStatus.UNSUPPORTED_ON_OS -> "No hardware H.264 or H.265 surface encoder detected."
+                status == FeatureStatus.PERMISSION_REQUIRED ->
+                    "Allow Synkro notifications and its screen consent channel on Android, then retry."
+                !shizukuReady -> "Tap the Synkro notification on Android and approve screen sharing for each session."
+                else -> null
+            },
+        )
     }
 
     private fun evaluateScreenInput(
@@ -233,7 +233,7 @@ class DefaultCapabilityRegistry(
                     put("can_inject_touch", true)
                     put("backend", "accessibility")
                 },
-                remediation = "Accessibility fallback supports touch and navigation gestures only; authorize Shizuku for full keyboard injection.",
+                remediation = "Accessibility supports gestures, navigation and best-effort text in focused editable fields. Authorize Shizuku for raw keys and clipboard sync.",
             )
         }
         val restrictedHint = if (perms.isAndroid13OrHigher) {

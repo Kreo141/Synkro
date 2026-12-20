@@ -62,9 +62,12 @@ class ShizukuScrcpyAdapter(
 ) : StreamBackendAdapter {
 
     override val mode: StreamBackendMode = StreamBackendMode.SHIZUKU_SCRCPY
-    override val supportedFlags: Int =
-        SbspProtocol.FEATURE_H265 or SbspProtocol.FEATURE_AV1 or SbspProtocol.FEATURE_CLIPBOARD
-    override val inputCapabilities: Int = SbspProtocol.CAP_ALL_SHIZUKU
+    override val supportedFlags: Int
+        get() = SbspProtocol.FEATURE_H265 or SbspProtocol.FEATURE_AV1 or
+            (if (clipboardSyncEnabled()) SbspProtocol.FEATURE_CLIPBOARD else 0)
+    override val inputCapabilities: Int
+        get() = if (clipboardSyncEnabled()) SbspProtocol.CAP_ALL_SHIZUKU
+            else SbspProtocol.CAP_ALL_SHIZUKU and SbspProtocol.CAP_CLIPBOARD.inv()
 
     private val random = SecureRandom()
     private val controlWriteLock = Any()

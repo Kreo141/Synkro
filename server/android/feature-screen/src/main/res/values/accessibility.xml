@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="synkro_accessibility_label">Synkro Remote Input</string>
+    <string name="synkro_accessibility_description">Optional control for paired desktops during screen sharing without Shizuku. Allows taps, swipes, navigation and volume changes. Synkro accesses focused field content to insert text on request. Password fields are excluded. Disable Remote Input in Synkro to keep sessions view-only.</string>
+</resources>

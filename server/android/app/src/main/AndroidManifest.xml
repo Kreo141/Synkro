@@ -62,6 +62,19 @@
             </intent-filter>
         </activity>
 
+        <service
+            android:name="com.synkro.server.feature.screen.accessibility.SynkroAccessibilityService"
+            android:exported="true"
+            android:label="@string/synkro_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/synkro_accessibility" />
+        </service>
+
         <!-- Persistent Synkro daemon: MUST use specialUse (NEVER dataSync per Android 15 rules). -->
         <service
             android:name=".service.SynkroCoreService"

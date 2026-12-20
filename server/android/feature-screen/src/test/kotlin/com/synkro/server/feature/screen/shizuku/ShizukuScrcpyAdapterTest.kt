@@ -336,6 +336,8 @@ class ShizukuScrcpyAdapterTest {
         awaitCondition { sink.configs.size >= 1 }
 
         // Enabled: uplink SET_CLIPBOARD succeeds and downlink TYPE_CLIPBOARD emits ClipboardEvent
+        assertTrue(adapter.inputCapabilities and SbspProtocol.CAP_CLIPBOARD != 0)
+        assertTrue(adapter.supportedFlags and SbspProtocol.FEATURE_CLIPBOARD != 0)
         val ackOk = adapter.injectInput(
             "str_02",
             SbspMessage.SetClipboard(pasteImmediately = false, sequence = 1L, text = "from-desktop"),
@@ -346,6 +348,8 @@ class ShizukuScrcpyAdapterTest {
 
         // Disabled by owner: uplink returns INPUT_ACK_INPUT_DISABLED and downlink is dropped
         clipEnabled.set(false)
+        assertEquals(0, adapter.inputCapabilities and SbspProtocol.CAP_CLIPBOARD)
+        assertEquals(0, adapter.supportedFlags and SbspProtocol.FEATURE_CLIPBOARD)
         val ackDisabled = adapter.injectInput(
             "str_02",
             SbspMessage.SetClipboard(pasteImmediately = true, sequence = 2L, text = "blocked"),

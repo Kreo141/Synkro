@@ -30,6 +30,8 @@ data class PermissionSnapshot(
     val allFilesAccessGranted: Boolean = false,
     val legacyStorageGranted: Boolean = false,
     val batteryOptimizationIgnored: Boolean = false,
+    val projectionCodecs: Set<String> = emptySet(),
+    val canNotifyScreenConsent: Boolean = false,
 ) {
     val isAndroid13OrHigher: Boolean
         get() = apiLevel >= Build.VERSION_CODES.TIRAMISU
@@ -58,9 +60,6 @@ class AndroidPermissionProbe @Inject constructor(
 
         val notifListenerEnabled = isPackageEnabledInSecureSetting(
             settingKey = ENABLED_NOTIFICATION_LISTENERS_KEY,
-        )
-        val accessibilityEnabled = isPackageEnabledInSecureSetting(
-            settingKey = Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
         )
 
         val isDefaultSms = runCatching {
@@ -92,7 +91,9 @@ class AndroidPermissionProbe @Inject constructor(
             apiLevel = apiLevel,
             postNotificationsGranted = postNotifications,
             notificationListenerEnabled = notifListenerEnabled,
-            accessibilityServiceEnabled = accessibilityEnabled,
+            accessibilityServiceEnabled = AccessibilityBinding.service.value != null,
+            projectionCodecs = ProjectionEncoders.hardware().keys,
+            canNotifyScreenConsent = postNotifications && ProjectionEncoders.canNotify(context),
             smsReadGranted = isGranted(Manifest.permission.READ_SMS),
             smsSendGranted = isGranted(Manifest.permission.SEND_SMS),
             smsReceiveGranted = isGranted(Manifest.permission.RECEIVE_SMS),

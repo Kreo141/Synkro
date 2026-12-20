@@ -644,6 +644,14 @@ private fun RestrictedSettingsWizardTab(
                         Text("Open Notification Access Settings")
                     }
 
+                    Text(
+                        text = "For screen sharing without Shizuku, allow Synkro notifications and tap the " +
+                            "request on this phone each session. To let your paired desktop control the " +
+                            "screen, also enable Synkro Remote Input in Accessibility. This allows gestures, " +
+                            "navigation, volume changes and access to focused fields for text insertion. " +
+                            "Leave it off to share video only.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     OutlinedButton(
                         onClick = { launchSetting(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                         modifier = Modifier.fillMaxWidth(),

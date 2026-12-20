@@ -70,6 +70,8 @@ class CapabilityRegistryTest {
         allFilesAccessGranted = true,
         legacyStorageGranted = false,
         batteryOptimizationIgnored = true,
+        projectionCodecs = setOf("h264", "h265"),
+        canNotifyScreenConsent = true,
     )
 
     @Test
@@ -203,6 +205,35 @@ class CapabilityRegistryTest {
         assertEquals(FeatureStatus.PERMISSION_REQUIRED, snap.features.screenInput.status)
         assertTrue(snap.features.screenInput.remediation!!.contains("Allow restricted settings"))
         assertTrue(snap.features.screenInput.remediation!!.contains("Android 13+"))
+    }
+
+    @Test
+    fun fallbackChecksHardwareConsentDeliveryAndLiveAccessibilityAccess() = runTest {
+        val probe = FakePermissionProbe(fullPermissions().copy(projectionCodecs = setOf("h264")))
+        val switches = InMemoryOwnerMasterSwitchesStore()
+        val registry = DefaultCapabilityRegistry(FakeShizukuStateManager(), probe, switches, InMemorySynkroEventBus())
+
+        val initial = registry.snapshot().features
+        assertEquals(FeatureStatus.AVAILABLE, initial.screenStream.status)
+        assertEquals("h264", initial.screenStream.details["supported_codecs"]!!.jsonArray.single().jsonPrimitive.content)
+        assertTrue(initial.screenStream.details["requires_consent_each_session"]!!.jsonPrimitive.boolean)
+        assertEquals(FeatureStatus.PERMISSION_REQUIRED, initial.screenInput.status)
+
+        probe.snapshot = probe.snapshot.copy(accessibilityServiceEnabled = true, canNotifyScreenConsent = false)
+        val bound = registry.refreshAndNotify().features
+        assertEquals(FeatureStatus.PERMISSION_REQUIRED, bound.screenStream.status)
+        assertEquals(FeatureStatus.AVAILABLE, bound.screenInput.status)
+        assertTrue(bound.screenInput.degraded)
+        assertTrue(bound.screenInput.details["can_inject_touch"]!!.jsonPrimitive.boolean)
+        assertFalse(bound.screenInput.details["can_inject_keycodes"]!!.jsonPrimitive.boolean)
+
+        switches.update { it.copy(screenInput = false) }
+        assertEquals(FeatureStatus.DISABLED_BY_OWNER, registry.snapshot().features.screenInput.status)
+        switches.update { it.copy(screenInput = true) }
+        probe.snapshot = probe.snapshot.copy(accessibilityServiceEnabled = false, projectionCodecs = emptySet())
+        val revoked = registry.refreshAndNotify().features
+        assertEquals(FeatureStatus.UNSUPPORTED_ON_OS, revoked.screenStream.status)
+        assertEquals(FeatureStatus.PERMISSION_REQUIRED, revoked.screenInput.status)
     }
 
     @Test
