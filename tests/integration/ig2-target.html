@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synkro IG-2 · Display target</title>
+<style>
+  * {box-sizing: border-box}
+  body {margin: 0; padding: 12px; color: #f8fafc; background: #0f172a; font: 16px system-ui}
+  header {display: flex; align-items: center; gap: 12px}
+  button, input {font: inherit; padding: 8px; border: 1px solid #64748b; border-radius: 6px;
+    background: #1e293b; color: inherit}
+  output {display: block; font: bold 20px monospace; margin: 8px 0}
+  canvas {display: block; width: 100%; height: max(150px, calc(100dvh - 180px)); touch-action: none}
+  #timer {font: bold 30px monospace; color: #67e8f9}
+  input {display: block; width: 100%}
+</style>
+<header><span id="timer">000000</span><button id="motion">Start timer</button></header>
+<output id="delta">Tap a crosshair</output>
+<canvas id="grid" aria-label="Nine crosshair targets"></canvas>
+<p><input aria-label="Test text" placeholder="Test text and clipboard here"></p>
+<script>
+  const canvas = document.querySelector('#grid');
+  const ctx = canvas.getContext('2d');
+  const delta = document.querySelector('#delta');
+  const motion = document.querySelector('#motion');
+  const timer = document.querySelector('#timer');
+  let targets = [];
+  function redraw() {
+    canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+    canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+    targets = [];
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#67e8f9';
+    const r = Math.round(12 * devicePixelRatio);
+    for (const u of [0.1, 0.5, 0.9]) {
+      for (const v of [0.1, 0.5, 0.9]) {
+        const x = Math.floor(u * canvas.width);
+        const y = Math.floor(v * canvas.height);
+        targets.push({x, y});
+        ctx.fillRect(x - r, y - 1, 2 * r + 1, 3);
+        ctx.fillRect(x - 1, y - r, 3, 2 * r + 1);
+      }
+    }
+  }
+  new ResizeObserver(redraw).observe(canvas);
+  canvas.addEventListener('pointerdown', event => {
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round((event.clientX - rect.left) * canvas.width / rect.width);
+    const y = Math.round((event.clientY - rect.top) * canvas.height / rect.height);
+    const distance = p => Math.hypot(p.x - x, p.y - y);
+    const nearest = targets.reduce((a, b) => distance(a) < distance(b) ? a : b);
+    delta.textContent = 'Δx ' + (x - nearest.x) + '  Δy ' + (y - nearest.y) + ' px';
+  });
+  let frame = null;
+  function tick(t) {
+    timer.textContent = String(Math.floor(t) % 1000000).padStart(6, '0');
+    frame = requestAnimationFrame(tick);
+  }
+  motion.onclick = () => {
+    if (frame === null) {
+      frame = requestAnimationFrame(tick);
+      motion.textContent = 'Pause timer';
+    } else {
+      cancelAnimationFrame(frame);
+      frame = null;
+      motion.textContent = 'Start timer';
+    }
+  };
+</script>
+</html>

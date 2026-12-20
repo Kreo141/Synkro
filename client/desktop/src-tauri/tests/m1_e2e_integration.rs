@@ -11,6 +11,8 @@
 //!   --no-default-features --test m1_e2e_integration -- --ignored --test-threads=1 --nocapture
 //! ```
 
+mod ig2;
+
 use std::collections::HashMap;
 use std::env;
 use std::fs;
@@ -435,6 +437,9 @@ async fn m1_live_kotlin_server_e2e_gate_ig1() {
         .await
         .expect("GET /api/v1/capabilities");
     assert!(caps.shizuku_active, "initial E2E capabilities must report shizuku_active=true");
+    time::timeout(Duration::from_secs(20), ig2::verify(&http, &ready, &pair1.access_token))
+        .await
+        .expect("IG-2 stream protocol timeout");
 
     // =========================================================================
     // Phase 3: Token Rotation, Ed25519 Challenge-Response & Reuse Revocation

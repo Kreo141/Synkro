@@ -32,6 +32,9 @@ import com.synkro.server.core.server.tls.JvmEphemeralTlsProvider
 import com.synkro.server.core.server.ws.WsEndpointConfig
 import com.synkro.server.core.server.ws.WsSessionRegistry
 import io.ktor.websocket.CloseReason
+import com.synkro.server.core.server.contract.StreamBackendPreference
+import com.synkro.server.core.server.stream.SbspStreamServer
+import com.synkro.server.core.server.stream.StreamSessionManager
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonPrimitive
@@ -83,6 +86,15 @@ class M1IntegrationServerHarness(
     private val eventBus = InMemorySynkroEventBus(capacity = 500, clock = clock)
     private val wsSessionRegistry = WsSessionRegistry(clock = clock)
 
+    private val screen = AtomicReference<LoopbackScreen>()
+    private var streamPort = 0
+    private val streams = StreamSessionManager(
+        eventBus = eventBus,
+        backendProvider = { LoopbackScreen(it == StreamBackendPreference.MEDIA_PROJECTION).also(screen::set) },
+        streamPortProvider = { streamPort },
+    )
+    private val sbsp = SbspStreamServer(tlsProvider, streams, bindHost = LOOPBACK_HOST, port = 0)
+
     private val serverConfig = SynkroServerConfig(
         deviceId = DEVICE_ID,
         deviceName = DEVICE_NAME,
@@ -122,6 +134,7 @@ class M1IntegrationServerHarness(
 
     private val dependencies = SynkroServerDependencies(
         config = serverConfig,
+        streamSessionManager = streams,
         pairingService = pairingService,
         tokenService = tokenService,
         challengeService = challengeService,
@@ -149,6 +162,7 @@ class M1IntegrationServerHarness(
         private set
 
     suspend fun start() {
+        streamPort = sbsp.start()
         boundTlsPort = httpServer.start()
 
         val executor = Executors.newCachedThreadPool { runnable ->
@@ -190,10 +204,17 @@ class M1IntegrationServerHarness(
         controlServer = null
         runCatching { controlExecutor?.shutdownNow() }
         controlExecutor = null
+        sbsp.stop()
         runCatching { httpServer.stop(gracePeriodMillis = 250L, timeoutMillis = 1_000L) }
     }
 
     private fun registerControlEndpoints(sidecar: HttpServer) {
+        sidecar.createContext("/control/approve-screen") { exchange ->
+            handlePost(exchange) {
+                runBlocking { screen.get().approve() }
+                respondJson(exchange, 200, "{}")
+            }
+        }
         sidecar.createContext("/control/open-pairing") { exchange ->
             handlePost(exchange) {
                 val window = pairingService.openPairingWindow()
