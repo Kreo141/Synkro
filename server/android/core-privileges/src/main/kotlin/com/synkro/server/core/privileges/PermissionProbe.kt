@@ -52,7 +52,7 @@ class AndroidPermissionProbe @Inject constructor(
 
     override fun probe(): PermissionSnapshot {
         val apiLevel = Build.VERSION.SDK_INT
-        val postNotifications = if (apiLevel >= Build.VERSION_CODES.TIRAMISU) {
+        val postNotifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             isGranted(Manifest.permission.POST_NOTIFICATIONS)
         } else {
             true
@@ -67,7 +67,7 @@ class AndroidPermissionProbe @Inject constructor(
             roleManager?.isRoleHeld(RoleManager.ROLE_SMS) == true
         }.getOrDefault(false)
 
-        val allFilesAccess = if (apiLevel >= Build.VERSION_CODES.R) {
+        val allFilesAccess = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { Environment.isExternalStorageManager() }.getOrDefault(false)
         } else {
             false
