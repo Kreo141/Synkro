@@ -45,13 +45,16 @@ jobs:
           echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  server/android/feature-screen/src/main/assets/scrcpy-server.jar" | sha256sum -c -
 
       - name: Decode release keystore (if configured in repository secrets)
-        if: ${{ secrets.SYNKRO_KEYSTORE_BASE64 != '' }}
         shell: bash
         env:
           KEYSTORE_B64: ${{ secrets.SYNKRO_KEYSTORE_BASE64 }}
         run: |
-          echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/synkro-release.jks"
-          echo "SYNKRO_RELEASE_STORE_FILE=${RUNNER_TEMP}/synkro-release.jks" >> "$GITHUB_ENV"
+          if [[ -n "${KEYSTORE_B64:-}" ]]; then
+            echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/synkro-release.jks"
+            echo "SYNKRO_RELEASE_STORE_FILE=${RUNNER_TEMP}/synkro-release.jks" >> "$GITHUB_ENV"
+          else
+            echo "No SYNKRO_KEYSTORE_BASE64 secret configured; building unsigned release + installable debug APK."
+          fi
 
       - name: Assemble Android APKs
         working-directory: server/android
