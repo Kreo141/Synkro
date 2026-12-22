@@ -12,6 +12,7 @@
 //! ```
 
 mod ig2;
+mod m3_m6_e2e;
 
 use std::collections::HashMap;
 use std::env;
@@ -787,6 +788,9 @@ async fn m1_live_kotlin_server_e2e_gate_ig1() {
         matches!(ev, WsClientEvent::Connected { .. })
     })
     .await;
+
+    // Exercise M3, M4, M5 (resumable transfers & streaming commands) and I-06 security sweep live!
+    m3_m6_e2e::run(&ready.device_id, Arc::clone(&http), Arc::clone(&ks_auth), &mut rx_ks).await;
 
     control.kill_switch().await;
 

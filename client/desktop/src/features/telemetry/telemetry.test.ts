@@ -10,7 +10,7 @@ import type {
   BatteryStatus,
   ConnectivityStatus,
 } from "../../contracts/v1.ts";
-import type { DesktopTransport, DeviceProfile } from "../../lib/tauri.ts";
+import { createStubDesktopTransport, type DesktopTransport, type DeviceProfile } from "../../lib/tauri.ts";
 import { TelemetryPanel } from "./TelemetryPanel.tsx";
 import {
   classifyRadioError,
@@ -55,62 +55,16 @@ function createTelemetryMockTransport(
     "connectivity-status.json",
   );
 
-  return {
-    isNativeTauri: () => true,
-    getDesktopRuntimeInfo: async () => ({
-      app_version: "0.1.0",
-      contract_version: "1.0.0",
-      sbsp_protocol: "sbsp/1",
-      native_video_enabled: false,
-    }),
-    getHostDefaults: async () => ({
-      client_os: "linux",
-      client_name: "workstation",
-    }),
+  return createStubDesktopTransport({
     listDeviceProfiles: async () => [SAMPLE_DEVICE],
-    getDeviceAuthState: async () => "authenticated",
-    fetchDeviceHealth: async () => {
-      throw new Error("unused");
-    },
     pairDevice: async () => SAMPLE_DEVICE,
-    fetchDeviceStatus: async () => {
-      throw new Error("unused");
-    },
-    fetchDeviceCapabilities: async () => {
-      throw new Error("unused");
-    },
-    connectDeviceEvents: async () => {},
-    disconnectDeviceEvents: async () => {},
-    revokeDevice: async () => {},
-    removeLocalDeviceProfile: async () => {},
-    startMirrorSession: async () => {
-      throw new Error("unused");
-    },
-    stopMirrorSession: async () => {},
-    sendMirrorGlobalAction: async () => {},
-    sendMirrorClipboard: async () => {},
-    sendMirrorText: async () => {},
-    requestMirrorKeyframe: async () => {},
-    updateMirrorSession: async () => {
-      throw new Error("unused");
-    },
-    setMirrorScreenOff: async () => {
-      throw new Error("unused");
-    },
-    listNotifications: async () => ({ items: [] }),
-    dismissNotification: async () => {},
-    dismissAllNotifications: async () => {},
-    invokeNotificationAction: async () => {},
-    fetchNotificationIcon: async () => "data:image/png;base64,",
     getBattery: async () => battery,
     getBatteryConfig: async () => batteryConfig,
     updateBatteryConfig: async (_dev, cfg) => cfg,
     getConnectivity: async () => connectivity,
     toggleRadio: async () => connectivity,
-    listenDeviceEvents: async () => () => {},
-    listenMirrorEvents: async () => () => {},
     ...overrides,
-  };
+  });
 }
 
 describe("Battery & Connectivity telemetry store (Task C-12)", () => {

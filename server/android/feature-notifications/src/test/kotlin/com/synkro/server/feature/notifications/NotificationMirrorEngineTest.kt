@@ -15,6 +15,8 @@ import com.synkro.server.core.server.contract.NotificationRemovedReason
 import com.synkro.server.core.server.contract.SynkroJson
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.decodeFromJsonElement
 import org.junit.Assert.assertEquals
@@ -31,6 +33,7 @@ import org.junit.Test
  * - RemoteInput reply & action validation (`422 NOTIFICATION_ACTION_UNSUPPORTED`)
  * - Bounded PNG icon cache & ETag determinism
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class NotificationMirrorEngineTest {
 
     private fun sampleItem(
@@ -62,7 +65,7 @@ class NotificationMirrorEngineTest {
             ownerSwitches = switches,
             permissionProbe = perms,
             eventBus = InMemorySynkroEventBus(),
-            iconCache = AppIconCache { null },
+            iconCache = AppIconCache(loader = { null }),
             bridgeProvider = { null },
         )
 
@@ -83,7 +86,7 @@ class NotificationMirrorEngineTest {
             ownerSwitches = switches,
             permissionProbe = perms,
             eventBus = InMemorySynkroEventBus(),
-            iconCache = AppIconCache { null },
+            iconCache = AppIconCache(loader = { null }),
             bridgeProvider = { null },
         )
 
@@ -99,6 +102,10 @@ class NotificationMirrorEngineTest {
     @Test
     fun postedUpdatedRemoved_emitsCanonicalWsEventsAndMarksRemoteDismiss() = runTest {
         val eventBus = InMemorySynkroEventBus()
+        val events = mutableListOf<com.synkro.server.core.events.contract.WsEnvelope>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            eventBus.events.collect { events.add(it.envelope) }
+        }
         val canceled = mutableListOf<String>()
         val bridge = object : NotificationPlatformBridge {
             override fun cancelNotification(key: String) {
@@ -115,7 +122,7 @@ class NotificationMirrorEngineTest {
             ownerSwitches = InMemoryOwnerMasterSwitchesStore(OwnerSwitchesSnapshot(notifications = true)),
             permissionProbe = PermissionProbe { PermissionSnapshot(notificationListenerEnabled = true) },
             eventBus = eventBus,
-            iconCache = AppIconCache { null },
+            iconCache = AppIconCache(loader = { null }),
             bridgeProvider = { bridge },
         )
 
@@ -129,7 +136,6 @@ class NotificationMirrorEngineTest {
         // Simulate Android callback after our remote cancel
         engine.onNotificationRemoved(item.key, NotificationRemovedReason.USER_DISMISSED)
 
-        val events = eventBus.replaySince(0).events
         assertEquals(3, events.size)
         assertEquals(WsEventTypes.NOTIFICATION_POSTED, events[0].type)
         assertEquals(WsEventTypes.NOTIFICATION_UPDATED, events[1].type)
@@ -153,7 +159,7 @@ class NotificationMirrorEngineTest {
             ownerSwitches = InMemoryOwnerMasterSwitchesStore(OwnerSwitchesSnapshot(notifications = true)),
             permissionProbe = PermissionProbe { PermissionSnapshot(notificationListenerEnabled = true) },
             eventBus = InMemorySynkroEventBus(),
-            iconCache = AppIconCache { null },
+            iconCache = AppIconCache(loader = { null }),
             bridgeProvider = { bridge },
         )
 

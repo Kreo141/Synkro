@@ -1,6 +1,7 @@
 package com.synkro.server.feature.battery
 
 import com.synkro.server.core.events.InMemorySynkroEventBus
+import com.synkro.server.core.events.contract.WsEnvelope
 import com.synkro.server.core.events.contract.WsEventTypes
 import com.synkro.server.core.server.contract.BatteryAlertEvent
 import com.synkro.server.core.server.contract.BatteryAlertType
@@ -10,6 +11,9 @@ import com.synkro.server.core.server.contract.BatteryPlugSource
 import com.synkro.server.core.server.contract.BatteryStatus
 import com.synkro.server.core.server.contract.SynkroJson
 import com.synkro.server.core.server.contract.SynkroPowerSaveConfig
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.decodeFromJsonElement
 import org.junit.Assert.assertEquals
@@ -27,6 +31,7 @@ import java.time.ZoneOffset
  * - Synkro internal power-saver hooks (stream cap + periodic location pause flag)
  * - Dismissible local warning notification trigger & clear on recovery/disable
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class BatteryMonitorEngineTest {
 
     private fun sampleStatus(
@@ -48,6 +53,10 @@ class BatteryMonitorEngineTest {
     @Test
     fun lowCriticalRecovered_triggersAlertsPowerSaveHooksAndLocalNotifier() = runTest {
         val eventBus = InMemorySynkroEventBus()
+        val collected = mutableListOf<WsEnvelope>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            eventBus.events.collect { collected.add(it.envelope) }
+        }
         val appliedCaps = mutableListOf<Pair<Int, Int>>()
         var clearedCaps = 0
         val hooks = object : BatteryPowerSaveHooks {
@@ -96,7 +105,7 @@ class BatteryMonitorEngineTest {
         engine.onBatterySample(sampleStatus(level = 50))
         // Duplicate sample -> suppressed
         engine.onBatterySample(sampleStatus(level = 50))
-        assertEquals(1, eventBus.replaySince(0).events.size)
+        assertEquals(1, collected.size)
 
         // Drop to 18% -> LOW alert + power save applied
         engine.onBatterySample(sampleStatus(level = 18))
@@ -114,7 +123,7 @@ class BatteryMonitorEngineTest {
         assertEquals(1, clearedCaps)
         assertEquals(1, localCleared)
 
-        val alertEvents = eventBus.replaySince(0).events
+        val alertEvents = collected
             .filter { it.type == WsEventTypes.BATTERY_ALERT }
             .map { SynkroJson.instance.decodeFromJsonElement<BatteryAlertEvent>(it.payload) }
 
@@ -129,6 +138,10 @@ class BatteryMonitorEngineTest {
     @Test
     fun highTemperature_triggersAlertEvenWhileCharging_andConfigToggleClearsPowerSave() = runTest {
         val eventBus = InMemorySynkroEventBus()
+        val collected = mutableListOf<WsEnvelope>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            eventBus.events.collect { collected.add(it.envelope) }
+        }
         var cleared = 0
         val hooks = object : BatteryPowerSaveHooks {
             override suspend fun applyStreamCap(maxFps: Int, maxDimension: Int) = Unit
@@ -146,7 +159,7 @@ class BatteryMonitorEngineTest {
         engine.onBatterySample(sampleStatus(level = 85, charging = true, tempC = 44.5))
         assertTrue(engine.periodicLocationPausedByBatterySaver.value)
 
-        val alerts = eventBus.replaySince(0).events
+        val alerts = collected
             .filter { it.type == WsEventTypes.BATTERY_ALERT }
             .map { SynkroJson.instance.decodeFromJsonElement<BatteryAlertEvent>(it.payload) }
         assertEquals(listOf(BatteryAlertType.HIGH_TEMPERATURE), alerts.map { it.alertType })

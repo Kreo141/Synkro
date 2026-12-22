@@ -27,9 +27,13 @@ import com.synkro.server.core.server.auth.TokenService
 import com.synkro.server.core.server.contract.ContractConstants
 import com.synkro.server.core.server.http.BatteryController
 import com.synkro.server.core.server.http.CapabilitiesProvider
+import com.synkro.server.core.server.http.CommandsController
 import com.synkro.server.core.server.http.ConnectivityController
 import com.synkro.server.core.server.http.DeviceStatusProvider
+import com.synkro.server.core.server.http.FilesController
+import com.synkro.server.core.server.http.LocationController
 import com.synkro.server.core.server.http.NotificationsController
+import com.synkro.server.core.server.http.SmsController
 import com.synkro.server.core.server.http.SynkroHttpServer
 import com.synkro.server.core.server.http.SynkroServerConfig
 import com.synkro.server.core.server.http.SynkroServerDependencies
@@ -46,19 +50,43 @@ import com.synkro.server.feature.battery.BatteryMonitorEngine
 import com.synkro.server.feature.battery.BatteryPowerSaveHooks
 import com.synkro.server.feature.battery.BatteryReceiver
 import com.synkro.server.feature.battery.SharedPrefsBatteryConfigStore
+import com.synkro.server.feature.commands.AndroidCommandProcessRunner
+import com.synkro.server.feature.commands.CommandProcessRunner
+import com.synkro.server.feature.commands.RemoteCommandEngine
 import com.synkro.server.feature.connectivity.ConnectivityEngine
 import com.synkro.server.feature.connectivity.ConnectivityMonitor
 import com.synkro.server.feature.connectivity.RadioCommandExecutor
 import com.synkro.server.feature.connectivity.ShizukuRadioCommandExecutor
+import com.synkro.server.feature.files.AndroidMediaStoreScanner
+import com.synkro.server.feature.files.AndroidStorageRootProvider
+import com.synkro.server.feature.files.FileManagerEngine
+import com.synkro.server.feature.files.MediaStoreScanner
+import com.synkro.server.feature.files.StorageRootProvider
+import com.synkro.server.feature.location.AndroidLocationForegroundServiceController
+import com.synkro.server.feature.location.FrameworkLocationEngine
+import com.synkro.server.feature.location.LocationConfigStore
+import com.synkro.server.feature.location.LocationEngine
+import com.synkro.server.feature.location.LocationForegroundServiceController
+import com.synkro.server.feature.location.LocationHistoryRepository
+import com.synkro.server.feature.location.LocationMonitoringEngine
+import com.synkro.server.feature.location.LocationServiceHub
+import com.synkro.server.feature.location.SharedPrefsLocationConfigStore
 import com.synkro.server.feature.notifications.AndroidAppIconLoader
 import com.synkro.server.feature.notifications.AppIconCache
 import com.synkro.server.feature.notifications.NotificationMirrorEngine
 import com.synkro.server.feature.notifications.NotificationMirrorHub
 import com.synkro.server.feature.screen.shizuku.ShizukuScrcpyStreamBackendProvider
+import com.synkro.server.feature.sms.AndroidSmsDispatchAdapter
+import com.synkro.server.feature.sms.AndroidSmsRepository
+import com.synkro.server.feature.sms.SmsDispatchAdapter
+import com.synkro.server.feature.sms.SmsManagerEngine
+import com.synkro.server.feature.sms.SmsRepository
 import com.synkro.server.data.db.AuditLogDao
+import com.synkro.server.data.db.LocationHistoryDao
 import com.synkro.server.data.db.PairedClientDao
 import com.synkro.server.data.db.RefreshTokenFamilyDao
 import com.synkro.server.data.db.RoomAuditLogRepository
+import com.synkro.server.data.db.RoomLocationHistoryRepository
 import com.synkro.server.data.db.RoomPairedClientRepository
 import com.synkro.server.data.db.RoomRefreshTokenRepository
 import com.synkro.server.data.db.SynkroDatabase
@@ -151,6 +179,56 @@ abstract class ServerBindingsModule {
     @Binds
     @Singleton
     abstract fun bindConnectivityController(impl: ConnectivityEngine): ConnectivityController
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsRepository(impl: AndroidSmsRepository): SmsRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsDispatchAdapter(impl: AndroidSmsDispatchAdapter): SmsDispatchAdapter
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsController(impl: SmsManagerEngine): SmsController
+
+    @Binds
+    @Singleton
+    abstract fun bindLocationEngine(impl: FrameworkLocationEngine): LocationEngine
+
+    @Binds
+    @Singleton
+    abstract fun bindLocationConfigStore(impl: SharedPrefsLocationConfigStore): LocationConfigStore
+
+    @Binds
+    @Singleton
+    abstract fun bindLocationHistoryRepository(impl: RoomLocationHistoryRepository): LocationHistoryRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindLocationForegroundServiceController(
+        impl: AndroidLocationForegroundServiceController,
+    ): LocationForegroundServiceController
+
+    @Binds
+    @Singleton
+    abstract fun bindLocationController(impl: LocationMonitoringEngine): LocationController
+
+    @Binds
+    @Singleton
+    abstract fun bindStorageRootProvider(impl: AndroidStorageRootProvider): StorageRootProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindMediaStoreScanner(impl: AndroidMediaStoreScanner): MediaStoreScanner
+
+    @Binds
+    @Singleton
+    abstract fun bindFilesController(impl: FileManagerEngine): FilesController
+
+    @Binds
+    @Singleton
+    abstract fun bindCommandsController(impl: RemoteCommandEngine): CommandsController
 }
 
 @Module
@@ -168,7 +246,9 @@ object ServerProvidesModule {
             context,
             SynkroDatabase::class.java,
             SynkroDatabase.DATABASE_NAME,
-        ).build()
+        )
+            .addMigrations(SynkroDatabase.MIGRATION_1_2)
+            .build()
 
     @Provides
     fun providePairedClientDao(db: SynkroDatabase): PairedClientDao = db.pairedClientDao()
@@ -179,6 +259,9 @@ object ServerProvidesModule {
 
     @Provides
     fun provideAuditLogDao(db: SynkroDatabase): AuditLogDao = db.auditLogDao()
+
+    @Provides
+    fun provideLocationHistoryDao(db: SynkroDatabase): LocationHistoryDao = db.locationHistoryDao()
 
     @Provides
     @Singleton
@@ -429,6 +512,90 @@ object ServerProvidesModule {
 
     @Provides
     @Singleton
+    fun provideSmsManagerEngine(
+        repository: SmsRepository,
+        dispatchAdapter: SmsDispatchAdapter,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        permissionProbe: PermissionProbe,
+        eventBus: SynkroEventBus,
+        auditLogRepository: AuditLogRepository,
+        clock: Clock,
+    ): SmsManagerEngine = SmsManagerEngine(
+        repository = repository,
+        dispatchAdapter = dispatchAdapter,
+        ownerSwitches = ownerSwitchesStore,
+        permissionProbe = permissionProbe,
+        eventBus = eventBus,
+        auditLogRepository = auditLogRepository,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideLocationMonitoringEngine(
+        locationEngine: LocationEngine,
+        configStore: LocationConfigStore,
+        historyRepository: LocationHistoryRepository,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        permissionProbe: PermissionProbe,
+        eventBus: SynkroEventBus,
+        foregroundServiceController: LocationForegroundServiceController,
+        clock: Clock,
+    ): LocationMonitoringEngine = LocationMonitoringEngine(
+        locationEngine = locationEngine,
+        configStore = configStore,
+        historyRepository = historyRepository,
+        ownerSwitches = ownerSwitchesStore,
+        permissionProbe = permissionProbe,
+        eventBus = eventBus,
+        foregroundServiceController = foregroundServiceController,
+        clock = clock,
+    ).also { engine ->
+        LocationServiceHub.onOwnerPauseRequested = {
+            engine.pauseByOwnerNotification()
+        }
+    }
+
+    @Provides
+    @Singleton
+    fun provideFileManagerEngine(
+        @ApplicationContext context: Context,
+        rootProvider: StorageRootProvider,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        mediaStoreScanner: MediaStoreScanner,
+        clock: Clock,
+    ): FileManagerEngine = FileManagerEngine(
+        rootProvider = rootProvider,
+        stagingDir = java.io.File(context.cacheDir, "synkro_uploads"),
+        ownerSwitches = ownerSwitchesStore,
+        mediaStoreScanner = mediaStoreScanner,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
+    fun provideCommandProcessRunner(): CommandProcessRunner = AndroidCommandProcessRunner()
+
+    @Provides
+    @Singleton
+    fun provideRemoteCommandEngine(
+        processRunner: CommandProcessRunner,
+        ownerSwitchesStore: OwnerMasterSwitchesStore,
+        shizukuStateManager: ShizukuStateManager,
+        eventBus: SynkroEventBus,
+        auditLogRepository: AuditLogRepository,
+        clock: Clock,
+    ): RemoteCommandEngine = RemoteCommandEngine(
+        processRunner = processRunner,
+        ownerSwitches = ownerSwitchesStore,
+        shizukuStateManager = shizukuStateManager,
+        eventBus = eventBus,
+        auditLogRepository = auditLogRepository,
+        clock = clock,
+    )
+
+    @Provides
+    @Singleton
     fun provideServerDependencies(
         config: SynkroServerConfig,
         pairingService: PairingService,
@@ -442,6 +609,10 @@ object ServerProvidesModule {
         notificationsController: NotificationsController,
         batteryController: BatteryController,
         connectivityController: ConnectivityController,
+        smsController: SmsController,
+        locationController: LocationController,
+        filesController: FilesController,
+        commandsController: CommandsController,
     ): SynkroServerDependencies = SynkroServerDependencies(
         config = config,
         pairingService = pairingService,
@@ -455,6 +626,10 @@ object ServerProvidesModule {
         notificationsController = notificationsController,
         batteryController = batteryController,
         connectivityController = connectivityController,
+        smsController = smsController,
+        locationController = locationController,
+        filesController = filesController,
+        commandsController = commandsController,
     )
 
     @Provides

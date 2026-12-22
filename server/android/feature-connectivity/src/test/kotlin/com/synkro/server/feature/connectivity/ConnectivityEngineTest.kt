@@ -17,8 +17,10 @@ import com.synkro.server.core.server.contract.TailscaleInfo
 import com.synkro.server.core.server.contract.WifiInfo
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -33,6 +35,7 @@ import org.junit.Test
  * - Owner master switch (`403 FEATURE_DISABLED_BY_OWNER`) & Shizuku (`501 PRIVILEGE_REQUIRED`) guards
  * - Sole-radio safety guard (`409 RADIO_SAFETY_BLOCKED`) & `force: true` override
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class ConnectivityEngineTest {
 
     private class FakeShizukuManager(initial: ShizukuState) : ShizukuStateManager {
@@ -95,6 +98,10 @@ class ConnectivityEngineTest {
     @Test
     fun connectivitySnapshot_deduplicatesIdenticalSemanticUpdates() = runTest {
         val eventBus = InMemorySynkroEventBus()
+        val events = mutableListOf<com.synkro.server.core.events.contract.WsEnvelope>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            eventBus.events.collect { events.add(it.envelope) }
+        }
         val engine = ConnectivityEngine(
             snapshotProvider = { status(wifiConnected = true, cellularConnected = false) },
             radioExecutor = { _, _ -> },
@@ -107,7 +114,6 @@ class ConnectivityEngineTest {
         assertFalse(engine.onConnectivitySnapshot(status(wifiConnected = true, cellularConnected = false, updatedAt = "2026-12-10T10:20:05Z")))
         assertTrue(engine.onConnectivitySnapshot(status(wifiConnected = false, cellularConnected = true, updatedAt = "2026-12-10T10:20:10Z")))
 
-        val events = eventBus.replaySince(0).events
         assertEquals(2, events.size)
         assertTrue(events.all { it.type == WsEventTypes.CONNECTIVITY_CHANGED })
     }

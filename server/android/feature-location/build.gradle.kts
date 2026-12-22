@@ -25,6 +25,7 @@ android {
 dependencies {
     implementation(project(":core-server"))
     implementation(project(":core-events"))
+    implementation(project(":core-privileges"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)

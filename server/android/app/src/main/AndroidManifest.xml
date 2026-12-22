@@ -96,6 +96,12 @@
                 android:value="User-initiated remote Android management TLS server (Ktor CIO) for Tailscale and LAN companion access." />
         </service>
 
+        <!-- Dynamic location foreground service active ONLY during periodic location monitoring (Task S-17). -->
+        <service
+            android:name="com.synkro.server.feature.location.SynkroLocationService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <!-- Opt-in auto-start receiver (full implementation in Task S-05). -->
         <receiver
             android:name=".receiver.SynkroBootReceiver"

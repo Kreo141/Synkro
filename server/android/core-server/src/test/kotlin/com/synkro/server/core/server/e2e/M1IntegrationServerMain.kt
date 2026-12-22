@@ -132,6 +132,11 @@ class M1IntegrationServerHarness(
         clock = clock,
     )
 
+    private val m3ToM5 = M3ToM5E2eControllers(
+        eventBus = eventBus,
+        clock = clock,
+    )
+
     private val dependencies = SynkroServerDependencies(
         config = serverConfig,
         streamSessionManager = streams,
@@ -142,6 +147,13 @@ class M1IntegrationServerHarness(
         wsSessionRegistry = wsSessionRegistry,
         deviceStatusProvider = DeviceStatusProvider { buildDeviceStatus() },
         capabilitiesProvider = CapabilitiesProvider { buildCapabilitiesSnapshot() },
+        notificationsController = m3ToM5.notifications,
+        batteryController = m3ToM5.battery,
+        connectivityController = m3ToM5.connectivity,
+        smsController = m3ToM5.sms,
+        locationController = m3ToM5.location,
+        filesController = m3ToM5.files,
+        commandsController = m3ToM5.commands,
         wsEndpointConfig = WsEndpointConfig(heartbeatIntervalMs = E2E_HEARTBEAT_INTERVAL_MS),
     )
 
@@ -206,6 +218,7 @@ class M1IntegrationServerHarness(
         controlExecutor = null
         sbsp.stop()
         runCatching { httpServer.stop(gracePeriodMillis = 250L, timeoutMillis = 1_000L) }
+        runCatching { m3ToM5.close() }
     }
 
     private fun registerControlEndpoints(sidecar: HttpServer) {

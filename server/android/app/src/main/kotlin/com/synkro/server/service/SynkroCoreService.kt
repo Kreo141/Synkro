@@ -24,9 +24,13 @@ import com.synkro.server.core.server.stream.SbspStreamServer
 import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.ws.WsSessionRegistry
 import com.synkro.server.data.prefs.SynkroPreferences
+import com.synkro.server.feature.battery.BatteryMonitorEngine
 import com.synkro.server.feature.battery.BatteryReceiver
+import com.synkro.server.feature.commands.RemoteCommandEngine
 import com.synkro.server.feature.connectivity.ConnectivityEngine
 import com.synkro.server.feature.connectivity.ConnectivityMonitor
+import com.synkro.server.feature.location.LocationMonitoringEngine
+import com.synkro.server.feature.sms.SmsEventReceiver
 import com.synkro.server.worker.ServerWatchdogWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -75,10 +79,22 @@ class SynkroCoreService : Service() {
     lateinit var batteryReceiver: BatteryReceiver
 
     @Inject
+    lateinit var batteryMonitorEngine: BatteryMonitorEngine
+
+    @Inject
     lateinit var connectivityMonitor: ConnectivityMonitor
 
     @Inject
     lateinit var connectivityEngine: ConnectivityEngine
+
+    @Inject
+    lateinit var smsEventReceiver: SmsEventReceiver
+
+    @Inject
+    lateinit var locationMonitoringEngine: LocationMonitoringEngine
+
+    @Inject
+    lateinit var remoteCommandEngine: RemoteCommandEngine
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var notificationObserverStarted = false
@@ -102,6 +118,7 @@ class SynkroCoreService : Service() {
         shizukuStateManager.startMonitoring()
         capabilityRegistry.startObserving(serviceScope)
         batteryReceiver.start(serviceScope)
+        smsEventReceiver.start(serviceScope)
         connectivityMonitor.start(serviceScope) { snapshot ->
             connectivityEngine.onConnectivitySnapshot(snapshot)
         }
@@ -113,6 +130,14 @@ class SynkroCoreService : Service() {
                     if (!switches.screenStream) {
                         streamSessionManager.stopAllActiveSessions(reason = "screen_stream_disabled")
                     }
+                    if (!switches.location) {
+                        locationMonitoringEngine.onOwnerSwitchOrPermissionRevoked(isPermissionRevoked = false)
+                    }
+                }
+            }
+            serviceScope.launch(Dispatchers.IO) {
+                batteryMonitorEngine.periodicLocationPausedByBatterySaver.collect { paused ->
+                    locationMonitoringEngine.onBatterySaverPauseChanged(paused)
                 }
             }
             serviceScope.launch {
@@ -147,6 +172,9 @@ class SynkroCoreService : Service() {
         preferences.serverDesiredRunning = false
         serviceScope.launch(Dispatchers.IO) {
             runCatching { batteryReceiver.stop() }
+            runCatching { smsEventReceiver.stop() }
+            runCatching { locationMonitoringEngine.stopAll() }
+            runCatching { remoteCommandEngine.cancelAllActive() }
             runCatching { connectivityMonitor.stop() }
             runCatching {
                 streamSessionManager.stopAllActiveSessions(
@@ -169,6 +197,9 @@ class SynkroCoreService : Service() {
 
     override fun onDestroy() {
         runCatching { batteryReceiver.stop() }
+        runCatching { smsEventReceiver.stop() }
+        runCatching { locationMonitoringEngine.stopAll() }
+        runCatching { remoteCommandEngine.cancelAllActive() }
         runCatching { connectivityMonitor.stop() }
         runCatching { shizukuStateManager.stopMonitoring() }
         runCatching { sbspStreamServer.stop() }

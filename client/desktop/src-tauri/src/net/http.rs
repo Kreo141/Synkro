@@ -19,12 +19,17 @@ use uuid::Uuid;
 
 use crate::contracts::{
     AuthChallengeRequest, BatteryConfig, BatteryStatus, CapabilitiesSnapshot, ChallengeResponse,
-    ConnectivityStatus, CreateStreamSessionRequest, DeviceStatus, ErrorBody, ErrorEnvelope,
-    HealthResponse, NotificationActionRequest, NotificationListResponse, PairRequest, PairResponse,
-    PatchStreamSessionRequest, RadioToggleRequest, StreamSessionResponse, TokenRefreshRequest,
-    TokenRefreshResponse, VerifyChallengeRequest, SYNKRO_CLIENT_VERSION_HEADER,
-    SYNKRO_CONTRACT_VERSION, SYNKRO_CONTRACT_VERSION_HEADER, SYNKRO_PROTOCOL_VERSION_HEADER,
-    SYNKRO_REQUEST_ID_HEADER,
+    CommandCatalogResponse, CommandJob, CompleteUploadResponse, ConnectivityStatus,
+    CreateStreamSessionRequest, DeviceStatus, ErrorBody, ErrorEnvelope, ExecuteCommandRequest,
+    FileEntry, FileListResponse, HealthResponse, InitUploadRequest, LocationAccuracyMode,
+    LocationConfig, LocationFix, LocationHistoryResponse, MkdirRequest, MoveFileRequest,
+    NotificationActionRequest, NotificationListResponse, PairRequest, PairResponse,
+    PatchStreamSessionRequest, RadioToggleRequest, SendSmsRequest, SendSmsResponse,
+    SmsConversationListResponse, SmsMessageListResponse, SmsSubscriptionListResponse,
+    StorageRootListResponse, StreamSessionResponse, TokenRefreshRequest, TokenRefreshResponse,
+    UpdateLocationConfigRequest, UploadSession, VerifyChallengeRequest,
+    SYNKRO_CLIENT_VERSION_HEADER, SYNKRO_CONTRACT_VERSION, SYNKRO_CONTRACT_VERSION_HEADER,
+    SYNKRO_PROTOCOL_VERSION_HEADER, SYNKRO_REQUEST_ID_HEADER,
 };
 use crate::net::tls::{build_tls13_pinned_http_config, TlsPinError};
 use crate::net::DeviceEndpoint;
@@ -48,6 +53,15 @@ pub fn format_error_chain(err: &dyn std::error::Error) -> String {
         current = e.source();
     }
     parts.join(": ")
+}
+
+/// Metadata and bytes returned by `GET /api/v1/files/download` (full or RFC 9110 `206 Partial Content`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadedRange {
+    pub total_size: u64,
+    pub etag: Option<String>,
+    pub status_code: u16,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Debug, Error)]
@@ -640,6 +654,524 @@ impl SynkroHttpClient {
             .await
     }
 
+    // -----------------------------------------------------------------------
+    // SMS Management (`/api/v1/sms*`, Task C-13)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/sms/conversations?limit=<n>&cursor=<c>`
+    pub async fn list_sms_conversations(
+        &self,
+        access_token: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<SmsConversationListResponse, SynkroClientError> {
+        let mut params: Vec<String> = Vec::new();
+        if let Some(l) = limit {
+            params.push(format!("limit={l}"));
+        }
+        if let Some(c) = cursor.filter(|v| !v.is_empty()) {
+            params.push(format!("cursor={}", percent_encode_query_component(c)));
+        }
+        let path = if params.is_empty() {
+            "/sms/conversations".to_owned()
+        } else {
+            format!("/sms/conversations?{}", params.join("&"))
+        };
+        self.authenticated_json::<(), SmsConversationListResponse>(
+            Method::GET,
+            &path,
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `GET /api/v1/sms/conversations/{threadId}/messages?limit=<n>&cursor=<c>`
+    pub async fn list_sms_messages(
+        &self,
+        access_token: &str,
+        thread_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<SmsMessageListResponse, SynkroClientError> {
+        let encoded_thread = percent_encode_path_segment("thread_id", thread_id)?;
+        let mut params: Vec<String> = Vec::new();
+        if let Some(l) = limit {
+            params.push(format!("limit={l}"));
+        }
+        if let Some(c) = cursor.filter(|v| !v.is_empty()) {
+            params.push(format!("cursor={}", percent_encode_query_component(c)));
+        }
+        let path = if params.is_empty() {
+            format!("/sms/conversations/{encoded_thread}/messages")
+        } else {
+            format!(
+                "/sms/conversations/{encoded_thread}/messages?{}",
+                params.join("&")
+            )
+        };
+        self.authenticated_json::<(), SmsMessageListResponse>(
+            Method::GET,
+            &path,
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `POST /api/v1/sms/send` (`202 Accepted`)
+    pub async fn send_sms(
+        &self,
+        access_token: &str,
+        req: &SendSmsRequest,
+    ) -> Result<SendSmsResponse, SynkroClientError> {
+        self.authenticated_json(Method::POST, "/sms/send", access_token, Some(req))
+            .await
+    }
+
+    /// `GET /api/v1/sms/subscriptions`
+    pub async fn list_sms_subscriptions(
+        &self,
+        access_token: &str,
+    ) -> Result<SmsSubscriptionListResponse, SynkroClientError> {
+        self.authenticated_json::<(), SmsSubscriptionListResponse>(
+            Method::GET,
+            "/sms/subscriptions",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Location Monitoring (`/api/v1/location*`, Task C-14)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/location/current?accuracy=...&timeout_ms=...&max_age_ms=...`
+    pub async fn get_current_location(
+        &self,
+        access_token: &str,
+        accuracy: Option<&LocationAccuracyMode>,
+        timeout_ms: Option<u32>,
+        max_age_ms: Option<u64>,
+    ) -> Result<LocationFix, SynkroClientError> {
+        let mut params: Vec<String> = Vec::new();
+        if let Some(acc) = accuracy {
+            let acc_str = match acc {
+                LocationAccuracyMode::Balanced => "balanced",
+                LocationAccuracyMode::HighAccuracy => "high_accuracy",
+                LocationAccuracyMode::Unknown => "balanced",
+            };
+            params.push(format!("accuracy={acc_str}"));
+        }
+        if let Some(t) = timeout_ms {
+            params.push(format!("timeout_ms={t}"));
+        }
+        if let Some(m) = max_age_ms {
+            params.push(format!("max_age_ms={m}"));
+        }
+        let path = if params.is_empty() {
+            "/location/current".to_owned()
+        } else {
+            format!("/location/current?{}", params.join("&"))
+        };
+        let http_timeout = Duration::from_millis((timeout_ms.unwrap_or(15_000) as u64).min(60_000) + 5_000);
+        let headers = self.standard_headers(Some(access_token))?;
+        let resp = self
+            .http
+            .request(Method::GET, self.build_url(&path))
+            .headers(headers)
+            .timeout(http_timeout)
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+        self.parse_json_response(resp).await
+    }
+
+    /// `GET /api/v1/location/config`
+    pub async fn get_location_config(
+        &self,
+        access_token: &str,
+    ) -> Result<LocationConfig, SynkroClientError> {
+        self.authenticated_json::<(), LocationConfig>(
+            Method::GET,
+            "/location/config",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `PUT /api/v1/location/config`
+    pub async fn update_location_config(
+        &self,
+        access_token: &str,
+        req: &UpdateLocationConfigRequest,
+    ) -> Result<LocationConfig, SynkroClientError> {
+        self.authenticated_json(Method::PUT, "/location/config", access_token, Some(req))
+            .await
+    }
+
+    /// `GET /api/v1/location/history?since=...&limit=...&cursor=...`
+    pub async fn get_location_history(
+        &self,
+        access_token: &str,
+        since: Option<&str>,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<LocationHistoryResponse, SynkroClientError> {
+        let mut params: Vec<String> = Vec::new();
+        if let Some(s) = since.filter(|v| !v.is_empty()) {
+            params.push(format!("since={}", percent_encode_query_component(s)));
+        }
+        if let Some(l) = limit {
+            params.push(format!("limit={l}"));
+        }
+        if let Some(c) = cursor.filter(|v| !v.is_empty()) {
+            params.push(format!("cursor={}", percent_encode_query_component(c)));
+        }
+        let path = if params.is_empty() {
+            "/location/history".to_owned()
+        } else {
+            format!("/location/history?{}", params.join("&"))
+        };
+        self.authenticated_json::<(), LocationHistoryResponse>(
+            Method::GET,
+            &path,
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Remote File Management (`/api/v1/files*`, Tasks C-15 & C-16)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/files/roots`
+    pub async fn list_storage_roots(
+        &self,
+        access_token: &str,
+    ) -> Result<StorageRootListResponse, SynkroClientError> {
+        self.authenticated_json::<(), StorageRootListResponse>(
+            Method::GET,
+            "/files/roots",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `GET /api/v1/files?root_id=...&path=...&limit=...&cursor=...&sort=...`
+    pub async fn list_files(
+        &self,
+        access_token: &str,
+        root_id: &str,
+        remote_path: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<FileListResponse, SynkroClientError> {
+        let mut params = vec![
+            format!("root_id={}", percent_encode_query_component(root_id)),
+            format!("path={}", percent_encode_query_component(remote_path)),
+        ];
+        if let Some(l) = limit {
+            params.push(format!("limit={l}"));
+        }
+        if let Some(c) = cursor.filter(|v| !v.is_empty()) {
+            params.push(format!("cursor={}", percent_encode_query_component(c)));
+        }
+        if let Some(s) = sort.filter(|v| !v.is_empty()) {
+            params.push(format!("sort={}", percent_encode_query_component(s)));
+        }
+        let path = format!("/files?{}", params.join("&"));
+        self.authenticated_json::<(), FileListResponse>(Method::GET, &path, access_token, None)
+            .await
+    }
+
+    /// `GET /api/v1/files/stat?root_id=...&path=...&compute_sha256=...`
+    pub async fn stat_file(
+        &self,
+        access_token: &str,
+        root_id: &str,
+        remote_path: &str,
+        compute_sha256: bool,
+    ) -> Result<FileEntry, SynkroClientError> {
+        let path = format!(
+            "/files/stat?root_id={}&path={}&compute_sha256={}",
+            percent_encode_query_component(root_id),
+            percent_encode_query_component(remote_path),
+            if compute_sha256 { "true" } else { "false" }
+        );
+        self.authenticated_json::<(), FileEntry>(Method::GET, &path, access_token, None)
+            .await
+    }
+
+    /// `POST /api/v1/files/mkdir`
+    pub async fn create_directory(
+        &self,
+        access_token: &str,
+        req: &MkdirRequest,
+    ) -> Result<FileEntry, SynkroClientError> {
+        self.authenticated_json(Method::POST, "/files/mkdir", access_token, Some(req))
+            .await
+    }
+
+    /// `PATCH /api/v1/files/move`
+    pub async fn move_file(
+        &self,
+        access_token: &str,
+        req: &MoveFileRequest,
+    ) -> Result<FileEntry, SynkroClientError> {
+        self.authenticated_json(Method::PATCH, "/files/move", access_token, Some(req))
+            .await
+    }
+
+    /// `DELETE /api/v1/files?root_id=...&path=...&recursive=...`
+    pub async fn delete_file(
+        &self,
+        access_token: &str,
+        root_id: &str,
+        remote_path: &str,
+        recursive: bool,
+    ) -> Result<(), SynkroClientError> {
+        let path = format!(
+            "/files?root_id={}&path={}&recursive={}",
+            percent_encode_query_component(root_id),
+            percent_encode_query_component(remote_path),
+            if recursive { "true" } else { "false" }
+        );
+        self.authenticated_no_content::<()>(Method::DELETE, &path, access_token, None)
+            .await
+    }
+
+    /// `GET /api/v1/files/download?root_id=...&path=...` with optional RFC 9110 `Range` header.
+    pub async fn download_file_range(
+        &self,
+        access_token: &str,
+        root_id: &str,
+        remote_path: &str,
+        range_inclusive: Option<(u64, u64)>,
+    ) -> Result<DownloadedRange, SynkroClientError> {
+        let path = format!(
+            "/files/download?root_id={}&path={}",
+            percent_encode_query_component(root_id),
+            percent_encode_query_component(remote_path),
+        );
+        let mut headers = self.standard_headers(Some(access_token))?;
+        if let Some((start, end)) = range_inclusive {
+            let val = HeaderValue::from_str(&format!("bytes={start}-{end}"))
+                .map_err(|e| SynkroClientError::Transport(e.to_string()))?;
+            headers.insert(reqwest::header::RANGE, val);
+        }
+        let resp = self
+            .http
+            .request(Method::GET, self.build_url(&path))
+            .headers(headers)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+
+        let status = resp.status();
+        if !status.is_success() {
+            let err_bytes = resp
+                .bytes()
+                .await
+                .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+            return Err(parse_error_response(status, &err_bytes));
+        }
+
+        let total_size = resp
+            .headers()
+            .get("x-synkro-file-size")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .or_else(|| {
+                resp.headers()
+                    .get(reqwest::header::CONTENT_RANGE)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.rsplit('/').next())
+                    .and_then(|s| s.parse::<u64>().ok())
+            });
+        let etag = resp
+            .headers()
+            .get(reqwest::header::ETAG)
+            .and_then(|v| v.to_str().ok())
+            .map(ToOwned::to_owned);
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?
+            .to_vec();
+
+        Ok(DownloadedRange {
+            total_size: total_size.unwrap_or(bytes.len() as u64),
+            etag,
+            status_code: status.as_u16(),
+            bytes,
+        })
+    }
+
+    /// `POST /api/v1/files/uploads`
+    pub async fn init_upload(
+        &self,
+        access_token: &str,
+        req: &InitUploadRequest,
+    ) -> Result<UploadSession, SynkroClientError> {
+        self.authenticated_json(Method::POST, "/files/uploads", access_token, Some(req))
+            .await
+    }
+
+    /// `GET /api/v1/files/uploads/{uploadId}`
+    pub async fn get_upload_status(
+        &self,
+        access_token: &str,
+        upload_id: &str,
+    ) -> Result<UploadSession, SynkroClientError> {
+        let encoded = percent_encode_path_segment("upload_id", upload_id)?;
+        let path = format!("/files/uploads/{encoded}");
+        self.authenticated_json::<(), UploadSession>(Method::GET, &path, access_token, None)
+            .await
+    }
+
+    /// `PATCH /api/v1/files/uploads/{uploadId}` with raw binary chunk + `X-Upload-Offset` + `X-Chunk-Sha256`.
+    pub async fn upload_chunk(
+        &self,
+        access_token: &str,
+        upload_id: &str,
+        offset: u64,
+        chunk_sha256: Option<&str>,
+        chunk_bytes: Vec<u8>,
+    ) -> Result<UploadSession, SynkroClientError> {
+        let encoded = percent_encode_path_segment("upload_id", upload_id)?;
+        let path = format!("/files/uploads/{encoded}");
+        let mut headers = self.standard_headers(Some(access_token))?;
+        headers.insert(
+            CONTENT_TYPE,
+            HeaderValue::from_static("application/octet-stream"),
+        );
+        headers.insert(
+            HeaderName::from_static("x-upload-offset"),
+            HeaderValue::from_str(&offset.to_string())
+                .map_err(|e| SynkroClientError::Transport(e.to_string()))?,
+        );
+        if let Some(sha) = chunk_sha256 {
+            headers.insert(
+                HeaderName::from_static("x-chunk-sha256"),
+                HeaderValue::from_str(sha)
+                    .map_err(|e| SynkroClientError::Transport(e.to_string()))?,
+            );
+        }
+        let resp = self
+            .http
+            .request(Method::PATCH, self.build_url(&path))
+            .headers(headers)
+            .timeout(Duration::from_secs(60))
+            .body(chunk_bytes)
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+        self.parse_json_response(resp).await
+    }
+
+    /// `POST /api/v1/files/uploads/{uploadId}/complete`
+    pub async fn complete_upload(
+        &self,
+        access_token: &str,
+        upload_id: &str,
+    ) -> Result<CompleteUploadResponse, SynkroClientError> {
+        let encoded = percent_encode_path_segment("upload_id", upload_id)?;
+        let path = format!("/files/uploads/{encoded}/complete");
+        let headers = self.standard_headers(Some(access_token))?;
+        let resp = self
+            .http
+            .request(Method::POST, self.build_url(&path))
+            .headers(headers)
+            .timeout(Duration::from_secs(120))
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+        self.parse_json_response(resp).await
+    }
+
+    /// `DELETE /api/v1/files/uploads/{uploadId}`
+    pub async fn abort_upload(
+        &self,
+        access_token: &str,
+        upload_id: &str,
+    ) -> Result<(), SynkroClientError> {
+        let encoded = percent_encode_path_segment("upload_id", upload_id)?;
+        let path = format!("/files/uploads/{encoded}");
+        self.authenticated_no_content::<()>(Method::DELETE, &path, access_token, None)
+            .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Remote Debugging & Command Execution (`/api/v1/commands*`, Task C-17)
+    // -----------------------------------------------------------------------
+
+    /// `GET /api/v1/commands/catalog`
+    pub async fn get_command_catalog(
+        &self,
+        access_token: &str,
+    ) -> Result<CommandCatalogResponse, SynkroClientError> {
+        self.authenticated_json::<(), CommandCatalogResponse>(
+            Method::GET,
+            "/commands/catalog",
+            access_token,
+            None,
+        )
+        .await
+    }
+
+    /// `POST /api/v1/commands/execute` (`200 OK` sync or `202 Accepted` streaming)
+    pub async fn execute_command(
+        &self,
+        access_token: &str,
+        req: &ExecuteCommandRequest,
+    ) -> Result<CommandJob, SynkroClientError> {
+        let timeout_ms = req.timeout_ms.unwrap_or(30_000).min(300_000);
+        let http_timeout = Duration::from_millis(timeout_ms + 5_000);
+        let headers = self.standard_headers(Some(access_token))?;
+        let resp = self
+            .http
+            .request(Method::POST, self.build_url("/commands/execute"))
+            .headers(headers)
+            .header(CONTENT_TYPE, "application/json; charset=utf-8")
+            .timeout(http_timeout)
+            .json(req)
+            .send()
+            .await
+            .map_err(|e| SynkroClientError::Transport(format_error_chain(&e)))?;
+        self.parse_json_response(resp).await
+    }
+
+    /// `GET /api/v1/commands/{commandId}`
+    pub async fn get_command_job(
+        &self,
+        access_token: &str,
+        command_id: &str,
+    ) -> Result<CommandJob, SynkroClientError> {
+        let encoded = percent_encode_path_segment("command_id", command_id)?;
+        let path = format!("/commands/{encoded}");
+        self.authenticated_json::<(), CommandJob>(Method::GET, &path, access_token, None)
+            .await
+    }
+
+    /// `POST /api/v1/commands/{commandId}/cancel` (`202 Accepted`)
+    pub async fn cancel_command_job(
+        &self,
+        access_token: &str,
+        command_id: &str,
+    ) -> Result<(), SynkroClientError> {
+        let encoded = percent_encode_path_segment("command_id", command_id)?;
+        let path = format!("/commands/{encoded}/cancel");
+        self.authenticated_no_content::<()>(Method::POST, &path, access_token, None)
+            .await
+    }
+
     /// Generic authenticated JSON request helper for all `/api/v1/*` endpoints.
     pub async fn authenticated_json<Req, Resp>(
         &self,
@@ -729,6 +1261,20 @@ pub(crate) fn percent_encode_path_segment(
         }
     }
     Ok(encoded)
+}
+
+/// Percent-encodes a URL query parameter value per RFC 3986 unreserved characters.
+pub(crate) fn percent_encode_query_component(value: &str) -> String {
+    let mut encoded = String::with_capacity(value.len());
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(*byte as char);
+        } else {
+            use std::fmt::Write as _;
+            let _ = write!(&mut encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 /// Parses an HTTP error response body into canonical [`SynkroClientError::Api`].

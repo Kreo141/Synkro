@@ -187,4 +187,35 @@
 4. **Zero-Dependency Uniform Serialization (`viewport/mod.rs`):** `LetterboxRect::to_uniform_bytes()` uses pure-Rust `f32::to_ne_bytes()` instead of adding `bytemuck`, and `window.rs` uses `tokio`'s runtime instead of adding `pollster`.
 
 ### Contract Change Requests (CCRs)
-- **None.** All Milestone 1 tasks (`C-01` through `C-06`) conform strictly to immutable `contracts-v1.0.0`.
+- **None.** All Milestones 1–6 tasks (`C-01` through `C-17` and `I-06`/`I-08` automation) conform strictly to immutable `contracts-v1.0.0`.
+
+---
+
+## 6. Milestone 4 — SMS Management & Transparent Location Monitoring (`C-13`, `C-14`)
+
+- **Rust Backend (`src-tauri/src/net/http.rs`, `src-tauri/src/lib.rs`):** Added 8 M4 SPKI-pinned HTTP methods (`list_sms_conversations`, `list_sms_messages`, `send_sms`, `list_sms_subscriptions`, `get_current_location` with dynamic `timeout_ms + 5s` HTTP timeout, `get_location_config`, `update_location_config`, `get_location_history`), query percent-encoding, `DesktopAppState` wrappers, and 8 Tauri commands.
+- **Task C-13 — SMS Inbox (`src/features/sms/`):** Zustand store (`store.ts`), `SmsPanel.tsx` (dual-SIM selector, delivery checkmarks `queued`/`sending`/`sent`/`delivered`/`failed`, search, pagination, UUIDv4 idempotent sends, live WSS sync, and explicit non-default-SMS Read-Only OS Boundary notice), and `sms.test.ts`.
+- **Task C-14 — Location Map (`src/features/location/`):** Zustand store (`store.ts`), `LocationMapCanvas.tsx` (MapLibre GL JS + OpenStreetMap raster tiles, geodesic accuracy circle GeoJSON polygon, historical breadcrumb polyline), `LocationPanel.tsx` (on-demand refresh, periodic interval/accuracy controls, owner-pause & battery-saver WSS state banners), and `location.test.ts`.
+
+---
+
+## 7. Milestone 5 — Resumable File Management & Remote Debugging Console (`C-15`, `C-16`, `C-17`)
+
+- **Task C-15 — Rust Resumable Transfer Queue (`src-tauri/src/transfer/mod.rs`, `src-tauri/src/net/http.rs`, `src-tauri/src/lib.rs`):**
+  - Added 16 M5 HTTP methods & Tauri commands for storage roots, directory CRUD, streaming `Range` downloads (`DownloadedRange`), chunked uploads, transfer queue control, and remote command catalog/execution/cancellation.
+  - Implemented `TransferQueueManager` supporting multi-chunk SHA-256 uploads (`PATCH /api/v1/files/uploads/{uploadId}` with automatic `409 UPLOAD_OFFSET_MISMATCH` server offset resync), RFC 9110 `Range` `.part` downloads with atomic rename, Pause / Resume / Cancel controls, and live `synkro://transfer-updated` Tauri events.
+  - Fixed Rust `ExecuteCommandRequest` serialization (`skip_serializing_if = "Option::is_none"`) discovered during live Kotlin ↔ Rust E2E testing.
+- **Task C-16 — File Explorer UI (`src/features/files/`):** Storage root switcher with access mode (`all_files`/`saf`/`legacy`) and capacity bars, breadcrumb navigation, sorting, create/move/delete/SHA-256 actions, explicit **OS Restricted** badges on `Android/data` & `Android/obb`, upload/download controls, live Transfer Queue Drawer with Pause/Resume/Cancel, and `files.test.ts`.
+- **Task C-17 — Remote Debugging Console (`src/features/console/`):** Lazy-loaded `@xterm/xterm` + `@xterm/addon-fit` viewer (`XtermViewer.tsx`), 3-tier policy & Shizuku status badges, structured preset template launcher with typed argument fields, gated opt-in Raw Shell execution, live WSS `command.output`/`command.completed` streaming, active job cancellation, job history, and `console.test.ts`.
+
+---
+
+## 8. Milestone 6 — Live E2E, Security Verification & Release Packaging (`I-06`, `I-08`)
+
+- **Live Kotlin ↔ Rust M1–M6 E2E & `I-06` Security Suite (`src-tauri/tests/m3_m6_e2e.rs`):** Verified end-to-end over live pinned TLS 1.3 across Notifications, Battery, Connectivity, idempotent SMS, Location, 220 KiB multi-chunk SHA-256 upload, pre-seeded `.part` `206 Partial Content` Range download resume, streaming command + cancellation, and all `I-06` negative security assertions (`403 PATH_OUTSIDE_ROOT`, `403 PATH_RESTRICTED_BY_OS`, `403 COMMAND_POLICY_DISABLED`, `400 VALIDATION_ERROR`, `429 PAIRING_LOCKED`, `401 REFRESH_TOKEN_REVOKED`).
+- **Release Packaging CI (`.github/workflows/release.yml`):** Automated Android Release APK + Linux/Windows Tauri v2 binaries with automated LGPL-2.1 FFmpeg dynamic linkage & license compliance verification and SHA-256 checksums.
+- **Verification Results:**
+  - `cargo test --manifest-path client/desktop/src-tauri/Cargo.toml --no-default-features`: **60 passed, 0 failed**.
+  - `pnpm run typecheck && pnpm test && pnpm run build`: **9 test files, 39 tests passed**, 0 TypeScript errors, production Vite bundle clean.
+  - Live Kotlin ↔ Rust E2E (`m1_e2e_integration` incl. `ig2` + `m3_m6_e2e`): **1 passed, 0 failed (100% green)**.
+

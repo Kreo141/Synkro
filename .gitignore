@@ -5,6 +5,7 @@ __pycache__/
 
 # Android / Gradle (server/android)
 server/android/.gradle/
+server/android/.kotlin/
 server/android/.idea/
 server/android/local.properties
 server/android/**/build/

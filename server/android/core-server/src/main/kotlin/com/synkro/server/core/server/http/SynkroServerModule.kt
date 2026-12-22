@@ -6,18 +6,39 @@ import com.synkro.server.core.server.auth.PairingService
 import com.synkro.server.core.server.auth.TokenService
 import com.synkro.server.core.server.contract.BatteryConfig
 import com.synkro.server.core.server.contract.BatteryStatus
+import com.synkro.server.core.server.contract.CommandCatalogResponse
+import com.synkro.server.core.server.contract.CommandJob
+import com.synkro.server.core.server.contract.CompleteUploadResponse
 import com.synkro.server.core.server.contract.ConnectivityStatus
 import com.synkro.server.core.server.contract.ContractConstants
 import com.synkro.server.core.server.contract.ErrorBody
 import com.synkro.server.core.server.contract.ErrorCategory
 import com.synkro.server.core.server.contract.ErrorCodes
 import com.synkro.server.core.server.contract.ErrorEnvelope
+import com.synkro.server.core.server.contract.ExecuteCommandRequest
+import com.synkro.server.core.server.contract.FileEntry
+import com.synkro.server.core.server.contract.FileListResponse
 import com.synkro.server.core.server.contract.HealthResponse
 import com.synkro.server.core.server.contract.HealthStatus
+import com.synkro.server.core.server.contract.InitUploadRequest
+import com.synkro.server.core.server.contract.LocationAccuracyMode
+import com.synkro.server.core.server.contract.LocationConfig
+import com.synkro.server.core.server.contract.LocationFix
+import com.synkro.server.core.server.contract.LocationHistoryResponse
+import com.synkro.server.core.server.contract.MkdirRequest
+import com.synkro.server.core.server.contract.MoveFileRequest
 import com.synkro.server.core.server.contract.NotificationActionRequest
 import com.synkro.server.core.server.contract.NotificationListResponse
 import com.synkro.server.core.server.contract.RadioToggleRequest
+import com.synkro.server.core.server.contract.SendSmsRequest
+import com.synkro.server.core.server.contract.SendSmsResponse
+import com.synkro.server.core.server.contract.SmsConversationListResponse
+import com.synkro.server.core.server.contract.SmsMessageListResponse
+import com.synkro.server.core.server.contract.SmsSubscriptionListResponse
+import com.synkro.server.core.server.contract.StorageRootListResponse
 import com.synkro.server.core.server.contract.SynkroJson
+import com.synkro.server.core.server.contract.UpdateLocationConfigRequest
+import com.synkro.server.core.server.contract.UploadSession
 import com.synkro.server.core.server.stream.StreamSessionManager
 import com.synkro.server.core.server.stream.UnimplementedStreamBackendProvider
 import com.synkro.server.core.server.ws.CommandCancelHandler
@@ -46,7 +67,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import org.slf4j.LoggerFactory
+import java.io.InputStream
 import java.time.Clock
+import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 
@@ -92,8 +115,14 @@ data class SynkroServerDependencies(
     val notificationsController: NotificationsController = UnconfiguredNotificationsController,
     val batteryController: BatteryController = UnconfiguredBatteryController,
     val connectivityController: ConnectivityController = UnconfiguredConnectivityController,
+    val smsController: SmsController = UnconfiguredSmsController,
+    val locationController: LocationController = UnconfiguredLocationController,
+    val filesController: FilesController = UnconfiguredFilesController,
+    val commandsController: CommandsController = UnconfiguredCommandsController,
     val wsEndpointConfig: WsEndpointConfig = WsEndpointConfig(),
-    val commandCancelHandler: CommandCancelHandler = CommandCancelHandler { _, _ -> },
+    val commandCancelHandler: CommandCancelHandler = CommandCancelHandler { clientId, commandId ->
+        commandsController.cancelCommandJob(clientId, commandId)
+    },
     val additionalApiV1Routes: Route.() -> Unit = {},
 )
 
@@ -142,6 +171,79 @@ private object UnconfiguredConnectivityController : ConnectivityController {
 
     override suspend fun getConnectivity(): ConnectivityStatus = fail()
     override suspend fun toggleRadio(request: RadioToggleRequest): ConnectivityStatus = fail()
+}
+
+private object UnconfiguredSmsController : SmsController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "SMS controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun listConversations(limit: Int, cursor: String?): SmsConversationListResponse = fail()
+    override suspend fun listMessages(threadId: String, limit: Int, cursor: String?): SmsMessageListResponse = fail()
+    override suspend fun sendSms(clientId: String, request: SendSmsRequest): SendSmsResponse = fail()
+    override suspend fun listSubscriptions(): SmsSubscriptionListResponse = fail()
+}
+
+private object UnconfiguredLocationController : LocationController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Location controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun getCurrentLocation(
+        accuracy: LocationAccuracyMode,
+        timeoutMs: Long,
+        maxAgeMs: Long,
+    ): LocationFix = fail()
+
+    override suspend fun getLocationConfig(): LocationConfig = fail()
+    override suspend fun updateLocationConfig(request: UpdateLocationConfigRequest): LocationConfig = fail()
+    override suspend fun getLocationHistory(since: Instant?, limit: Int, cursor: String?): LocationHistoryResponse = fail()
+}
+
+private object UnconfiguredFilesController : FilesController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Files controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun listRoots(): StorageRootListResponse = fail()
+    override suspend fun listFiles(rootId: String, path: String, limit: Int, cursor: String?, sort: String): FileListResponse = fail()
+    override suspend fun statFile(rootId: String, path: String, computeSha256: Boolean): FileEntry = fail()
+    override suspend fun createDirectory(request: MkdirRequest): FileEntry = fail()
+    override suspend fun moveFile(request: MoveFileRequest): FileEntry = fail()
+    override suspend fun deleteFile(rootId: String, path: String, recursive: Boolean) = fail()
+    override suspend fun openDownload(rootId: String, path: String): FileDownloadHandle = fail()
+    override suspend fun initUpload(request: InitUploadRequest): UploadSession = fail()
+    override suspend fun getUploadStatus(uploadId: String): UploadSession = fail()
+    override suspend fun uploadChunk(uploadId: String, offset: Long, chunkSha256: String?, body: InputStream): UploadSession = fail()
+    override suspend fun completeUpload(uploadId: String): CompleteUploadResponse = fail()
+    override suspend fun abortUpload(uploadId: String) = fail()
+}
+
+private object UnconfiguredCommandsController : CommandsController {
+    private fun fail(): Nothing = throw SynkroApiException(
+        httpStatus = HttpStatusCode.ServiceUnavailable,
+        code = ErrorCodes.INTERNAL_ERROR,
+        category = ErrorCategory.INTERNAL,
+        message = "Commands controller is not configured.",
+        retryable = true,
+    )
+
+    override suspend fun getCatalog(): CommandCatalogResponse = fail()
+    override suspend fun executeCommand(clientId: String, request: ExecuteCommandRequest): CommandJob = fail()
+    override suspend fun getCommandJob(commandId: String): CommandJob = fail()
+    override suspend fun cancelCommandJob(clientId: String, commandId: String) = Unit
 }
 
 private val RequestIdKey: AttributeKey<String> = AttributeKey("SynkroRequestId")
@@ -337,6 +439,26 @@ fun Application.configureSynkroServer(deps: SynkroServerDependencies) {
             configureConnectivityRoutes(
                 tokenService = deps.tokenService,
                 controller = deps.connectivityController,
+            )
+
+            configureSmsRoutes(
+                tokenService = deps.tokenService,
+                smsController = deps.smsController,
+            )
+
+            configureLocationRoutes(
+                tokenService = deps.tokenService,
+                locationController = deps.locationController,
+            )
+
+            configureFileRoutes(
+                tokenService = deps.tokenService,
+                filesController = deps.filesController,
+            )
+
+            configureCommandRoutes(
+                tokenService = deps.tokenService,
+                commandsController = deps.commandsController,
             )
 
             deps.additionalApiV1Routes(this)

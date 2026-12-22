@@ -2,7 +2,16 @@
 
 Synkro lets you mirror and control your Android phone from a Linux or Windows desktop over Tailscale. The Android app hosts the server. The desktop uses a native FFmpeg and wgpu mirror window alongside a Tauri control panel.
 
-**Development status** — Milestones 0 and 1 are complete. Milestone 2, Checkpoint 3 is implemented and awaiting [physical IG-2 verification](management/IG2_VERIFICATION_RUNBOOK.md) and owner sign-off. The owner validated primary streaming on an Infinix X6853 running Android 16 with Linux at `bc4ab29`. Formal latency, endurance and fallback results are still pending. Later roadmap features remain planned.
+**Development status** — All software implementation milestones (**M0–M5** plus **M6** automated security verification, live Kotlin ↔ Rust pinned TLS 1.3 E2E suite, and release packaging CI) are complete and verified in automated tests. All physical-device hardware checks (`IG-2` through `M6` soak/matrix) are consolidated in [FINAL_PHYSICAL_TEST_RUNBOOK.md](management/FINAL_PHYSICAL_TEST_RUNBOOK.md) for final owner sign-off prior to `v1.0.0`.
+
+## Implemented Features (`contracts-v1.0.0`)
+
+- **Security & Connectivity (M1):** TLS 1.3-only SPKI certificate pinning, QR/code out-of-band pairing with on-device approval, Ed25519 challenge-response, rotating refresh tokens with reuse family revocation, OS keychain storage, full-duplex WSS with 500-event replay buffer, Kill Switch (`4005`), and redacted audit log.
+- **Native Screen Mirroring & Input (M2):** `SBSP/1` (`:8444`) hardware-decoded FFmpeg (LGPL-2.1 dynamic) + `wgpu` NV12 viewport with Shizuku + `scrcpy-server` v3.3.4 (touch, keyboard, clipboard, screen-off) and MediaProjection + optional Accessibility fallback.
+- **Notifications, Battery & Connectivity (M3):** Live Notification Center with cached icons, dismiss, and inline `RemoteInput` replies; battery telemetry/thermal alerts and Synkro power-saving hooks; Tailscale/Wi-Fi/Cellular monitoring with sole-radio safety guard.
+- **SMS Management & Transparent Location (M4):** Paginated SMS inbox with dual-SIM selector, 24h `client_message_id` idempotent sends, live delivery status, and explicit non-default-SMS read-only boundaries; pure-FOSS `LocationManager` on-demand + periodic tracking with MapLibre GL + OpenStreetMap desktop map and one-tap Android notification-shade Pause.
+- **Resumable File Manager & Remote Debugging Console (M5):** Shared-storage browsing (`MANAGE_EXTERNAL_STORAGE` + SAF fallback) with path-traversal/symlink/`Android/data` guards, resumable chunked uploads (`PATCH` + per-chunk & full SHA-256), RFC 9110 `Range` `.part` downloads, and 3-tier remote command engine (`readonly` / `mutating` / opt-in `arbitrary`) with Shizuku live `xterm.js` streaming and cancellation.
+- **Hardening & Release Packaging (M6):** Live Kotlin ↔ Rust pinned TLS 1.3 E2E + `I-06` security sweep (`integration-m1.yml`), environment-variable Android release signing, and LGPL-2.1 FFmpeg-audited release workflow (`release.yml`).
 
 ## Choose a streaming mode
 
@@ -13,13 +22,12 @@ Synkro lets you mirror and control your Android phone from a Linux or Windows de
 
 ## Try it
 
-1. Download `synkro-android-debug-apk` from [Android Server CI](https://github.com/Kreo141/Synkro/actions/workflows/android-server.yml) and `synkro-desktop-linux` or `synkro-desktop-windows` from [Desktop Client CI](https://github.com/Kreo141/Synkro/actions/workflows/desktop-client.yml) for the same commit. These are development builds. Keep the Windows DLLs beside the executable. On Linux, run `chmod +x synkro-desktop && ./synkro-desktop` with the matching FFmpeg and WebKitGTK runtimes.
+1. Download `synkro-android-debug-apk` from [Android Server CI](https://github.com/Kreo141/Synkro/actions/workflows/android-server.yml) (or release artifacts from [Release Packaging CI](.github/workflows/release.yml)) and `synkro-desktop-linux` or `synkro-desktop-windows` from [Desktop Client CI](https://github.com/Kreo141/Synkro/actions/workflows/desktop-client.yml) for the same commit. Keep the Windows LGPL-2.1 FFmpeg DLLs beside the executable. On Linux, run `chmod +x synkro-desktop && ./synkro-desktop` with the matching FFmpeg and WebKitGTK runtimes.
 2. Put both devices on your private tailnet. Allow TCP 8443 for HTTPS/WSS and 8444 for the SBSP/1 stream between them. Keep both ports off the public internet.
-3. Install the APK, allow Synkro notifications and tap **Start Server**. On **Pairing**, open a pairing window. Enter the phone's Tailscale address, port, code and fingerprint on the desktop. Compare the fingerprint on the phone and approve the pairing there. See the [pairing guide](management/IG1_VERIFICATION_RUNBOOK.md).
-4. Connect WSS and open **Native Screen Mirror → Stream settings**. Choose a mode, resolution, frame rate, bitrate and codec. Start with H.264 and **Launch Native Mirror**. For fallback, approve on the phone within 60 seconds.
-5. Use **Apply settings** for live quality changes. The frozen v1 API negotiates the codec at session creation, so **Restart with new codec** starts another session and requires new fallback consent. Stop from the desktop or the phone.
+3. Install the APK, follow the onboarding steps (Tailscale, Shizuku, Android 13–16 Restricted Settings) in [FINAL_PHYSICAL_TEST_RUNBOOK.md](management/FINAL_PHYSICAL_TEST_RUNBOOK.md), tap **Start Server**, and pair from the Desktop Pairing Wizard.
+4. Connect WSS to access Screen Mirroring, Notifications, SMS Inbox, File Explorer, Location Map, Remote Console, and Battery & Connectivity telemetry.
 
-Protected surfaces can appear black. Synkro leaves Android's secure content protection in place. Only enable Accessibility if you want fallback remote input. It allows gestures and access to the focused editable field. See [Android's MediaProjection lifecycle](https://developer.android.com/media/grow/media-projection) and [Synkro security](docs/SECURITY.md).
+Protected surfaces can appear black. Synkro leaves Android's secure content protection in place. Only enable Accessibility if you want fallback remote input. See [Android's MediaProjection lifecycle](https://developer.android.com/media/grow/media-projection) and [Synkro security](docs/SECURITY.md).
 
 ## Develop and verify
 
@@ -35,9 +43,9 @@ python3 shared/scripts/validate_contracts.py --strict-external
 python3 shared/scripts/generate_sbsp_fixtures.py --verify
 ```
 
-Install [the pinned contract validators](shared/scripts/requirements-ci.txt) into a Python virtual environment for strict validation. The [integration workflow](.github/workflows/integration-m1.yml) runs the live Kotlin ↔ Rust loopback suite with simulated screen backends. Hardware results belong in the [IG-2 runbook](management/IG2_VERIFICATION_RUNBOOK.md).
+Install [the pinned contract validators](shared/scripts/requirements-ci.txt) into a Python virtual environment for strict validation. The [integration workflow](.github/workflows/integration-m1.yml) runs the full live Kotlin ↔ Rust loopback E2E and `I-06` security suite across M1–M5. Physical hardware verification steps are consolidated in [FINAL_PHYSICAL_TEST_RUNBOOK.md](management/FINAL_PHYSICAL_TEST_RUNBOOK.md).
 
 - [Android implementation](server/android/IMPLEMENTATION.md) · [Desktop implementation](client/desktop/IMPLEMENTATION.md)
 - [Architecture](docs/ARCHITECTURE.md) · [Android privileges](docs/ANDROID_PRIVILEGES.md) · [Decisions](management/DECISIONS.md)
 - [REST](shared/contracts/API_SPECIFICATION.md) · [Events](shared/contracts/WEBSOCKET_SPECIFICATION.md) · [SBSP/1](shared/protocols/STREAM_BINARY_PROTOCOL.md) · [Versioning](shared/contracts/VERSIONING.md)
-- [Roadmap](management/ROADMAP.md) · [Tasks](management/TASKS.md) · [Test strategy](management/TESTING_STRATEGY.md)
+- [Roadmap](management/ROADMAP.md) · [Tasks](management/TASKS.md) · [Test strategy](management/TESTING_STRATEGY.md) · [Final Physical Test Runbook](management/FINAL_PHYSICAL_TEST_RUNBOOK.md)

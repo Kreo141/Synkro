@@ -238,4 +238,28 @@ Implemented strictly against the immutable `contracts-v1.0.0` baseline (`shared/
 ### 5. App Wiring & Verification
 - Wired all M3 controllers, monitors, and hooks into `ServerModule.kt` and `SynkroCoreService.kt` (start/stop lifecycle + kill-switch cleanup).
 - Added unit tests in `core-server` (`M3ContractFixturesAndRoutesTest`), `feature-notifications` (`NotificationMirrorEngineTest`), `feature-battery` (`BatteryMonitorEngineTest`), and `feature-connectivity` (`ConnectivityEngineTest`).
-- Verified `python3 shared/scripts/validate_contracts.py` (all 11 schemas, 47 JSON fixtures, OpenAPI 3.1, and SBSP/1 fixtures passed), XML manifest/resource parsing, and Kotlin import/API-guard audit (`minSdk=29` / `targetSdk=35`). Local sandbox lacks a `gradle` binary; full Gradle compilation and unit tests run in Android Server CI.
+- Fixed M3 unit tests (`BatteryMonitorEngineTest`, `ConnectivityEngineTest`, `NotificationMirrorEngineTest`) to collect live `eventBus.events` and pass named `AppIconCache(loader = { null })`; full Gradle build + tests verified green.
+
+---
+
+## Milestone 4 — SMS Management & Transparent Location Monitoring (`S-15`, `S-16`, `S-17`)
+
+- **`:core-server`:** Added `SmsContractDtos.kt`, `LocationContractDtos.kt`, `CursorCodec.kt`, `SmsRoutes.kt` (`/api/v1/sms/conversations`, `/api/v1/sms/conversations/{threadId}/messages`, `/api/v1/sms/send`, `/api/v1/sms/subscriptions`), `LocationRoutes.kt` (`/api/v1/location/current`, `/api/v1/location/config`, `/api/v1/location/history`), wired into `SynkroServerModule.kt`, plus `M4ContractFixturesAndRoutesTest.kt`.
+- **Task S-15 & S-16 (`:feature-sms`):** Implemented `SmsManagerEngine` (owner switch guards, permission + Android 13+ Restricted Settings hints, cursor pagination, 24h `client_message_id` idempotency cache, 20 SMS/min rate limit, WS `sms.received` / `sms.status_updated`, redacted audit log — never logging plaintext SMS bodies), `AndroidSmsRepository` (`Telephony.Sms`, optional `READ_CONTACTS`, `SubscriptionManager`), `AndroidSmsDispatchAdapter` + `SmsEventReceiver`, and `SmsManagerEngineTest`.
+- **Task S-17 (`:feature-location` + `:app`):** Implemented pure-FOSS `FrameworkLocationEngine` (`LocationManager` without proprietary Play Services), `LocationMonitoringEngine` (on-demand fixes, periodic tracking, `pauseByOwnerNotification()`, and M3 `BatteryMonitorEngine.periodicLocationPausedByBatterySaver` integration), `SynkroLocationService` (`foregroundServiceType="location"` with persistent notification + one-tap **Pause Location** action), Room v2 schema upgrade (`LocationHistoryRoom.kt` + `SynkroDatabase` `MIGRATION_1_2`), Hilt DI wiring in `ServerModule.kt`, and `LocationMonitoringEngineTest`.
+
+---
+
+## Milestone 5 — Resumable File Management & Remote Debugging Console (`S-18`, `S-19`, `S-20`)
+
+- **`:core-server`:** Added `FileContractDtos.kt`, `CommandContractDtos.kt`, `FileRoutes.kt` (RFC 9110 `parseHttpByteRange` + streaming `206 Partial Content` + chunked upload routes `/api/v1/files/uploads/*`), `CommandRoutes.kt` (`200` sync vs `202` streaming + `/cancel`), wired into `SynkroServerModule.kt` (with default `commandCancelHandler` delegating to `commandsController.cancelCommandJob`), plus `M5ContractFixturesAndRoutesTest.kt`.
+- **Task S-18 & S-19 (`:feature-files`):** Implemented `StorageRootManager` (`AndroidStorageRootProvider` + `AndroidMediaStoreScanner`), `FileManagerEngine` (canonical path-traversal & symlink-escape guard returning `403 PATH_OUTSIDE_ROOT`, `Android/data` & `Android/obb` flagged `os_restricted: true` and rejected with `403 PATH_RESTRICTED_BY_OS`, streaming `FileDownloadHandle`, disk-backed chunked upload staging with `X-Upload-Offset`, `X-Chunk-Sha256`, full SHA-256 verification, atomic commit), and `FileManagerEngineTest`.
+- **Task S-20 (`:feature-commands` + `:app`):** Implemented `CommandProcessRunner` (standard `ProcessBuilder` + Shizuku `IShizukuService.newProcess`), `RemoteCommandEngine` (3-tier policy `readonly`/`mutating`/`arbitrary`, 8 safe argv templates with strict regex arg validation, max 4 concurrent jobs, timeout + `max_output_bytes` truncation, live WS `command.output` / `command.completed`, REST & WS cancellation, redacted audit logging), Hilt DI + `SynkroCoreService` shutdown cancellation, and `RemoteCommandEngineTest`.
+
+---
+
+## Milestone 6 — Live E2E, Security Verification & Release Packaging (`I-06`, `I-08`)
+
+- **Live Kotlin ↔ Rust E2E Harness:** Added `core-server/src/test/kotlin/com/synkro/server/core/server/e2e/M3ToM5E2eControllers.kt` wired into `M1IntegrationServerMain.kt` so `:core-server:runM1IntegrationServer` tests M1–M5 end-to-end plus `I-06` security checks over live pinned TLS 1.3.
+- **Release Packaging:** Added optional environment-variable release signing (`SYNKRO_RELEASE_*`) to `app/build.gradle.kts`, expanded `app/proguard-rules.pro` for kotlinx.serialization, Shizuku, Ktor, Room, and Hilt, and verified `:app:assembleRelease` + `lintVitalRelease` pass 100% cleanly across all 12 Gradle modules.
+

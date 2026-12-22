@@ -1,4 +1,4 @@
-name: Milestone 1 E2E Integration (IG-1)
+name: Live Kotlin <-> Rust E2E Integration & Security Suite (M1-M6)
 
 on:
   push:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   m1-live-e2e:
-    name: Live Kotlin TLS 1.3 Server <-> Rust Desktop Client (IG-1)
+    name: Live Kotlin TLS 1.3 Server <-> Rust Desktop Client (M1-M5 E2E + I-06 Security)
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

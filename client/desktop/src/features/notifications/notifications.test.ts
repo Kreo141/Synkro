@@ -10,7 +10,7 @@ import type {
   NotificationListResponse,
   NotificationRemovedEvent,
 } from "../../contracts/v1.ts";
-import type { DesktopTransport, DeviceProfile } from "../../lib/tauri.ts";
+import { createStubDesktopTransport, type DesktopTransport, type DeviceProfile } from "../../lib/tauri.ts";
 import { NotificationCenterPanel } from "./NotificationCenterPanel.tsx";
 import { createNotificationsStore, filterNotifications } from "./store.ts";
 
@@ -48,72 +48,12 @@ function createNotifMockTransport(
   const listFixture = loadValidFixture<NotificationListResponse>(
     "notification-list.json",
   );
-  return {
-    isNativeTauri: () => true,
-    getDesktopRuntimeInfo: async () => ({
-      app_version: "0.1.0",
-      contract_version: "1.0.0",
-      sbsp_protocol: "sbsp/1",
-      native_video_enabled: false,
-    }),
-    getHostDefaults: async () => ({
-      client_os: "linux",
-      client_name: "workstation",
-    }),
+  return createStubDesktopTransport({
     listDeviceProfiles: async () => [SAMPLE_DEVICE],
-    getDeviceAuthState: async () => "authenticated",
-    fetchDeviceHealth: async () => {
-      throw new Error("unused");
-    },
     pairDevice: async () => SAMPLE_DEVICE,
-    fetchDeviceStatus: async () => {
-      throw new Error("unused");
-    },
-    fetchDeviceCapabilities: async () => {
-      throw new Error("unused");
-    },
-    connectDeviceEvents: async () => {},
-    disconnectDeviceEvents: async () => {},
-    revokeDevice: async () => {},
-    removeLocalDeviceProfile: async () => {},
-    startMirrorSession: async () => {
-      throw new Error("unused");
-    },
-    stopMirrorSession: async () => {},
-    sendMirrorGlobalAction: async () => {},
-    sendMirrorClipboard: async () => {},
-    sendMirrorText: async () => {},
-    requestMirrorKeyframe: async () => {},
-    updateMirrorSession: async () => {
-      throw new Error("unused");
-    },
-    setMirrorScreenOff: async () => {
-      throw new Error("unused");
-    },
     listNotifications: async () => listFixture,
-    dismissNotification: async () => {},
-    dismissAllNotifications: async () => {},
-    invokeNotificationAction: async () => {},
-    fetchNotificationIcon: async () => "data:image/png;base64,iVBORw0KGgo=",
-    getBattery: async () => {
-      throw new Error("unused");
-    },
-    getBatteryConfig: async () => {
-      throw new Error("unused");
-    },
-    updateBatteryConfig: async () => {
-      throw new Error("unused");
-    },
-    getConnectivity: async () => {
-      throw new Error("unused");
-    },
-    toggleRadio: async () => {
-      throw new Error("unused");
-    },
-    listenDeviceEvents: async () => () => {},
-    listenMirrorEvents: async () => () => {},
     ...overrides,
-  };
+  });
 }
 
 describe("Notifications store & real-time WSS sync (Task C-11)", () => {

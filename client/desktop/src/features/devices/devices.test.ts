@@ -9,7 +9,7 @@ import type {
   DeviceStatus,
   HealthResponse,
 } from "../../contracts/v1.ts";
-import type { DesktopTransport, DeviceProfile } from "../../lib/tauri.ts";
+import { createStubDesktopTransport, type DesktopTransport, type DeviceProfile } from "../../lib/tauri.ts";
 import { CapabilityBanner } from "./CapabilityBanner.tsx";
 import { PairingWizard } from "./PairingWizard.tsx";
 import { parsePairingUri } from "./pairingUri.ts";
@@ -52,20 +52,12 @@ function createMockTransport(overrides: Partial<DesktopTransport> = {}): Desktop
     last_capabilities: null,
   };
 
-  return {
-    isNativeTauri: () => true,
-    getDesktopRuntimeInfo: async () => ({
-      app_version: "0.1.0",
-      contract_version: "1.0.0",
-      sbsp_protocol: "sbsp/1",
-      native_video_enabled: false,
-    }),
+  return createStubDesktopTransport({
     getHostDefaults: async () => ({
       client_os: "linux",
       client_name: "workstation-linux",
     }),
     listDeviceProfiles: async () => [baseProfile],
-    getDeviceAuthState: async () => "authenticated",
     fetchDeviceHealth: async () => healthFixture,
     pairDevice: async (params) => ({
       ...baseProfile,
@@ -74,46 +66,8 @@ function createMockTransport(overrides: Partial<DesktopTransport> = {}): Desktop
     }),
     fetchDeviceStatus: async () => statusFixture,
     fetchDeviceCapabilities: async () => capsFixture,
-    connectDeviceEvents: async () => {},
-    disconnectDeviceEvents: async () => {},
-    revokeDevice: async () => {},
-    removeLocalDeviceProfile: async () => {},
-    startMirrorSession: async () => {
-      throw new Error("not mocked");
-    },
-    stopMirrorSession: async () => {},
-    sendMirrorGlobalAction: async () => {},
-    sendMirrorClipboard: async () => {},
-    sendMirrorText: async () => {},
-    requestMirrorKeyframe: async () => {},
-    updateMirrorSession: async () => { throw new Error("unused"); },
-    setMirrorScreenOff: async () => {
-      throw new Error("not mocked");
-    },
-    listNotifications: async () => ({ items: [] }),
-    dismissNotification: async () => {},
-    dismissAllNotifications: async () => {},
-    invokeNotificationAction: async () => {},
-    fetchNotificationIcon: async () => "data:image/png;base64,",
-    getBattery: async () => {
-      throw new Error("not mocked");
-    },
-    getBatteryConfig: async () => {
-      throw new Error("not mocked");
-    },
-    updateBatteryConfig: async () => {
-      throw new Error("not mocked");
-    },
-    getConnectivity: async () => {
-      throw new Error("not mocked");
-    },
-    toggleRadio: async () => {
-      throw new Error("not mocked");
-    },
-    listenDeviceEvents: async () => () => {},
-    listenMirrorEvents: async () => () => {},
     ...overrides,
-  };
+  });
 }
 
 describe("Cross-app QR pairing URI parser (matches Android S-06)", () => {

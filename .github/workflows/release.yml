@@ -1,0 +1,269 @@
+name: Release Packaging & LGPL Compliance (I-08)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android-release-apk:
+    name: Build Android Server Release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Ensure Android SDK Platform 35 & Build-Tools are installed
+        run: |
+          yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Set up Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+          cache-cleanup: on-success
+
+      - name: Download and verify pinned scrcpy-server v3.3.4 (Apache-2.0)
+        run: |
+          mkdir -p server/android/feature-screen/src/main/assets
+          curl -fsSL \
+            "https://github.com/Genymobile/scrcpy/releases/download/v3.3.4/scrcpy-server-v3.3.4" \
+            -o server/android/feature-screen/src/main/assets/scrcpy-server.jar
+          echo "8588238c9a5a00aa542906b6ec7e6d5541d9ffb9b5d0f6e1bc0e365e2303079e  server/android/feature-screen/src/main/assets/scrcpy-server.jar" | sha256sum -c -
+
+      - name: Decode release keystore (if configured in repository secrets)
+        if: ${{ secrets.SYNKRO_KEYSTORE_BASE64 != '' }}
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.SYNKRO_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/synkro-release.jks"
+          echo "SYNKRO_RELEASE_STORE_FILE=${RUNNER_TEMP}/synkro-release.jks" >> "$GITHUB_ENV"
+
+      - name: Assemble Android APKs
+        working-directory: server/android
+        env:
+          SYNKRO_RELEASE_STORE_PASSWORD: ${{ secrets.SYNKRO_RELEASE_STORE_PASSWORD }}
+          SYNKRO_RELEASE_KEY_ALIAS: ${{ secrets.SYNKRO_RELEASE_KEY_ALIAS }}
+          SYNKRO_RELEASE_KEY_PASSWORD: ${{ secrets.SYNKRO_RELEASE_KEY_PASSWORD }}
+        run: |
+          if [[ -n "${SYNKRO_RELEASE_STORE_FILE:-}" ]]; then
+            gradle :app:assembleRelease --stacktrace
+          else
+            # Also assemble installable debug APK when no release keystore secret is configured
+            gradle :app:assembleRelease :app:assembleDebug --stacktrace
+          fi
+
+      - name: Stage Android APKs & generate SHA-256 checksums
+        shell: bash
+        run: |
+          STAGE="${RUNNER_TEMP}/release-android"
+          mkdir -p "$STAGE"
+          for apk in server/android/app/build/outputs/apk/release/*.apk; do
+            [[ -f "$apk" ]] && cp "$apk" "$STAGE/synkro-android-$(basename "$apk")"
+          done
+          if [[ -f server/android/app/build/outputs/apk/debug/app-debug.apk ]]; then
+            cp server/android/app/build/outputs/apk/debug/app-debug.apk "$STAGE/synkro-android-debug.apk"
+          fi
+          (cd "$STAGE" && sha256sum *.apk > SHA256SUMS-android.txt)
+          cat "$STAGE/SHA256SUMS-android.txt"
+
+      - name: Upload Android Release APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: synkro-android-release
+          path: ${{ runner.temp }}/release-android
+          retention-days: 30
+
+  desktop-release-binaries:
+    name: Build Desktop Release + LGPL-2.1 FFmpeg Audit (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri v2 & LGPL FFmpeg 6.1 dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            pkg-config \
+            clang \
+            libclang-dev \
+            libavcodec-dev \
+            libavutil-dev \
+            libswscale-dev \
+            libavformat-dev \
+            libavdevice-dev \
+            libavfilter-dev
+
+      - name: Verify dynamic LGPL-2.1 FFmpeg compliance (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          # Ensure Cargo.toml never enables static/gpl/nonfree ffmpeg crate features
+          ! grep -v '^[[:space:]]*#' client/desktop/src-tauri/Cargo.toml | grep -iE 'ffmpeg.*(static|gpl|nonfree)'
+          pkg-config --modversion libavcodec libavutil libswscale
+
+      - name: Download & audit LGPL-2.1 FFmpeg shared libs (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $headers = @{ "User-Agent" = "Synkro-Release" }
+          if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $($env:GH_TOKEN)" }
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest" -Headers $headers
+          $lgplZips = $release.assets | Where-Object { $_.name -match 'win64-lgpl-shared.*\.zip$' }
+          $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n8\.0-' } | Select-Object -First 1
+          if (-not $asset) { $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n7\.1-' } | Select-Object -First 1 }
+          if (-not $asset) { $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n[78]\.' } | Select-Object -First 1 }
+          if (-not $asset) { $asset = $lgplZips | Select-Object -First 1 }
+          if (-not $asset) { throw "No LGPL-2.1 win64-lgpl-shared asset found" }
+          if ($asset.name -match '-gpl-' -or $asset.name -match 'nonfree') {
+            throw "LGPL COMPLIANCE VIOLATION: Refusing non-LGPL FFmpeg asset $($asset.name)"
+          }
+          Write-Host "Audited LGPL-2.1 FFmpeg asset: $($asset.name)"
+          $zip = "$env:RUNNER_TEMP\ffmpeg-lgpl.zip"
+          $dest = "$env:RUNNER_TEMP\ffmpeg-lgpl"
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          $root = (Get-ChildItem -Path $dest -Directory | Select-Object -First 1).FullName
+          echo "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
+          if (Test-Path "C:\Program Files\LLVM\bin\libclang.dll") {
+            echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          }
+
+      - name: Set up pnpm & Node.js 22
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build production frontend dist
+        working-directory: client/desktop
+        run: |
+          pnpm install --no-frozen-lockfile
+          pnpm run typecheck
+          pnpm run test
+          pnpm run build
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: client/desktop/src-tauri
+
+      - name: Build standalone Tauri v2 Desktop release binary
+        run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml --features custom-protocol,native-video
+
+      - name: Stage Linux release tarball & verify dynamic FFmpeg linkage
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          STAGE="${RUNNER_TEMP}/release-linux"
+          mkdir -p "$STAGE"
+          cp client/desktop/src-tauri/target/release/synkro-desktop "$STAGE/"
+          ldd "$STAGE/synkro-desktop" | grep -E "libavcodec|libavutil|libswscale"
+          tar -C "$STAGE" -czf "${STAGE}/synkro-desktop-linux-x86_64.tar.gz" synkro-desktop
+          (cd "$STAGE" && sha256sum synkro-desktop-linux-x86_64.tar.gz > SHA256SUMS-linux.txt)
+
+      - name: Stage Windows release archive with LGPL-2.1 FFmpeg DLLs & License
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $stage = "$env:RUNNER_TEMP\release-windows"
+          $bundle = "$stage\synkro-desktop-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $bundle | Out-Null
+          Copy-Item "client/desktop/src-tauri/target/release/synkro-desktop.exe" -Destination $bundle
+          Copy-Item "$env:FFMPEG_DIR\bin\*.dll" -Destination $bundle -ErrorAction SilentlyContinue
+          if (Test-Path "$env:FFMPEG_DIR\LICENSE.txt") {
+            Copy-Item "$env:FFMPEG_DIR\LICENSE.txt" -Destination "$bundle\FFMPEG_LGPL_LICENSE.txt"
+          }
+          Compress-Archive -Path "$bundle\*" -DestinationPath "$stage\synkro-desktop-windows-x86_64.zip" -Force
+          $hash = (Get-FileHash "$stage\synkro-desktop-windows-x86_64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  synkro-desktop-windows-x86_64.zip" | Out-File -Encoding ascii "$stage\SHA256SUMS-windows.txt"
+
+      - name: Upload Linux release artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synkro-desktop-release-linux
+          path: |
+            ${{ runner.temp }}/release-linux/synkro-desktop-linux-x86_64.tar.gz
+            ${{ runner.temp }}/release-linux/SHA256SUMS-linux.txt
+          retention-days: 30
+
+      - name: Upload Windows release artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synkro-desktop-release-windows
+          path: |
+            ${{ runner.temp }}/release-windows/synkro-desktop-windows-x86_64.zip
+            ${{ runner.temp }}/release-windows/SHA256SUMS-windows.txt
+          retention-days: 30
+
+  publish-github-release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [android-release-apk, desktop-release-binaries]
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/all-release-assets
+          merge-multiple: true
+
+      - name: Combine SHA256SUMS.txt and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          DIR="${RUNNER_TEMP}/all-release-assets"
+          cat "$DIR"/SHA256SUMS-*.txt > "$DIR/SHA256SUMS.txt"
+          rm -f "$DIR"/SHA256SUMS-*.txt
+          ls -lh "$DIR"
+          PRERELEASE_FLAG=""
+          if [[ "$TAG_NAME" == *-* ]]; then
+            PRERELEASE_FLAG="--prerelease"
+          fi
+          gh release create "$TAG_NAME" "$DIR"/* \
+            --title "Synkro $TAG_NAME" \
+            --generate-notes \
+            $PRERELEASE_FLAG

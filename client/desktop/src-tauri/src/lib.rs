@@ -21,6 +21,7 @@ pub mod transfer;
 pub mod viewport;
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -30,15 +31,21 @@ use crate::auth::keystore::{CredentialStore, KeyringCredentialStore};
 use crate::auth::manager::AuthManager;
 use crate::auth::AuthState;
 use crate::contracts::{
-    BatteryConfig, BatteryStatus, CapabilitiesSnapshot, ClientOs, ConnectivityStatus,
-    CreateStreamSessionRequest, DeviceStatus, NotificationActionRequest, NotificationListResponse,
-    RadioToggleRequest, StreamSessionResponse, SYNKRO_DEFAULT_API_PORT,
+    BatteryConfig, BatteryStatus, CapabilitiesSnapshot, ClientOs, CommandCatalogResponse,
+    CommandJob, ConnectivityStatus, CreateStreamSessionRequest, DeviceStatus,
+    ExecuteCommandRequest, FileEntry, FileListResponse, LocationAccuracyMode, LocationConfig,
+    LocationFix, LocationHistoryResponse, MkdirRequest, MoveFileRequest,
+    NotificationActionRequest, NotificationListResponse, RadioToggleRequest, SendSmsRequest,
+    SendSmsResponse, SmsConversationListResponse, SmsMessageListResponse,
+    SmsSubscriptionListResponse, StorageRootListResponse, StreamSessionResponse,
+    UpdateLocationConfigRequest, SYNKRO_DEFAULT_API_PORT,
 };
 use crate::mirror::{MirrorSessionManager, MirrorStartResult};
 use crate::net::http::{SynkroClientError, SynkroHttpClient};
 use crate::net::ws::{WsClient, WsClientConfig, WsControlCommand};
 use crate::net::DeviceEndpoint;
 use crate::sync::{DeviceConnectionState, DeviceProfile, SyncManager};
+use crate::transfer::{TransferItem, TransferQueueManager};
 
 /// Metadata returned by the Tauri IPC liveness command.
 #[derive(Debug, Clone, serde::Serialize)]
@@ -100,6 +107,7 @@ const MAX_ICON_CACHE_ENTRIES: usize = 256;
 pub struct DesktopAppState {
     pub sync: SyncManager,
     pub mirror: MirrorSessionManager,
+    pub transfers: Arc<TransferQueueManager>,
     store: Arc<KeyringCredentialStore>,
     devices: RwLock<HashMap<String, DeviceRuntimeHandle>>,
     icon_cache: RwLock<HashMap<(String, String), String>>,
@@ -117,6 +125,7 @@ impl DesktopAppState {
         Self {
             sync: SyncManager::new(),
             mirror: MirrorSessionManager::new(),
+            transfers: Arc::new(TransferQueueManager::default()),
             store: Arc::new(KeyringCredentialStore::default()),
             devices: RwLock::new(HashMap::new()),
             icon_cache: RwLock::new(HashMap::new()),
@@ -453,6 +462,403 @@ impl DesktopAppState {
             let client = Arc::clone(&http);
             let req = request.clone();
             async move { client.toggle_radio(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn list_sms_conversations(
+        &self,
+        device_id: &str,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> Result<SmsConversationListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let cursor_ref = cursor.clone();
+            async move {
+                client
+                    .list_sms_conversations(&token, limit, cursor_ref.as_deref())
+                    .await
+            }
+        })
+        .await
+    }
+
+    pub async fn list_sms_messages(
+        &self,
+        device_id: &str,
+        thread_id: &str,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> Result<SmsMessageListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let thread = thread_id.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let t = thread.clone();
+            let cursor_ref = cursor.clone();
+            async move {
+                client
+                    .list_sms_messages(&token, &t, limit, cursor_ref.as_deref())
+                    .await
+            }
+        })
+        .await
+    }
+
+    pub async fn send_sms(
+        &self,
+        device_id: &str,
+        request: SendSmsRequest,
+    ) -> Result<SendSmsResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.send_sms(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn list_sms_subscriptions(
+        &self,
+        device_id: &str,
+    ) -> Result<SmsSubscriptionListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.list_sms_subscriptions(&token).await }
+        })
+        .await
+    }
+
+    pub async fn get_current_location(
+        &self,
+        device_id: &str,
+        accuracy: Option<LocationAccuracyMode>,
+        timeout_ms: Option<u32>,
+        max_age_ms: Option<u64>,
+    ) -> Result<LocationFix, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let acc = accuracy.clone();
+            async move {
+                client
+                    .get_current_location(&token, acc.as_ref(), timeout_ms, max_age_ms)
+                    .await
+            }
+        })
+        .await
+    }
+
+    pub async fn get_location_config(
+        &self,
+        device_id: &str,
+    ) -> Result<LocationConfig, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.get_location_config(&token).await }
+        })
+        .await
+    }
+
+    pub async fn update_location_config(
+        &self,
+        device_id: &str,
+        request: UpdateLocationConfigRequest,
+    ) -> Result<LocationConfig, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.update_location_config(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn get_location_history(
+        &self,
+        device_id: &str,
+        since: Option<String>,
+        limit: Option<u32>,
+        cursor: Option<String>,
+    ) -> Result<LocationHistoryResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let since_ref = since.clone();
+            let cursor_ref = cursor.clone();
+            async move {
+                client
+                    .get_location_history(&token, since_ref.as_deref(), limit, cursor_ref.as_deref())
+                    .await
+            }
+        })
+        .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Milestone 5 — Resumable File Management & Remote Commands (`C-15`, `C-16`, `C-17`)
+    // -----------------------------------------------------------------------
+
+    pub async fn list_storage_roots(
+        &self,
+        device_id: &str,
+    ) -> Result<StorageRootListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.list_storage_roots(&token).await }
+        })
+        .await
+    }
+
+    pub async fn list_files(
+        &self,
+        device_id: &str,
+        root_id: &str,
+        remote_path: &str,
+        limit: Option<u32>,
+        cursor: Option<String>,
+        sort: Option<String>,
+    ) -> Result<FileListResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let root = root_id.to_owned();
+        let path = remote_path.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let root = root.clone();
+            let path = path.clone();
+            let cursor_ref = cursor.clone();
+            let sort_ref = sort.clone();
+            async move {
+                client
+                    .list_files(
+                        &token,
+                        &root,
+                        &path,
+                        limit,
+                        cursor_ref.as_deref(),
+                        sort_ref.as_deref(),
+                    )
+                    .await
+            }
+        })
+        .await
+    }
+
+    pub async fn stat_file(
+        &self,
+        device_id: &str,
+        root_id: &str,
+        remote_path: &str,
+        compute_sha256: bool,
+    ) -> Result<FileEntry, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let root = root_id.to_owned();
+        let path = remote_path.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let root = root.clone();
+            let path = path.clone();
+            async move { client.stat_file(&token, &root, &path, compute_sha256).await }
+        })
+        .await
+    }
+
+    pub async fn create_directory(
+        &self,
+        device_id: &str,
+        request: MkdirRequest,
+    ) -> Result<FileEntry, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.create_directory(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn move_file(
+        &self,
+        device_id: &str,
+        request: MoveFileRequest,
+    ) -> Result<FileEntry, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.move_file(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn delete_file(
+        &self,
+        device_id: &str,
+        root_id: &str,
+        remote_path: &str,
+        recursive: bool,
+    ) -> Result<(), SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let root = root_id.to_owned();
+        let path = remote_path.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let root = root.clone();
+            let path = path.clone();
+            async move { client.delete_file(&token, &root, &path, recursive).await }
+        })
+        .await
+    }
+
+    pub async fn enqueue_file_upload(
+        &self,
+        device_id: &str,
+        root_id: String,
+        remote_path: String,
+        local_path: String,
+        overwrite: bool,
+    ) -> Result<TransferItem, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        self.transfers
+            .enqueue_upload(
+                device_id.to_owned(),
+                http,
+                auth,
+                root_id,
+                remote_path,
+                PathBuf::from(local_path),
+                overwrite,
+            )
+            .await
+    }
+
+    pub async fn enqueue_file_download(
+        &self,
+        device_id: &str,
+        root_id: String,
+        remote_path: String,
+        local_path: String,
+    ) -> Result<TransferItem, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        self.transfers
+            .enqueue_download(
+                device_id.to_owned(),
+                http,
+                auth,
+                root_id,
+                remote_path,
+                PathBuf::from(local_path),
+            )
+            .await
+    }
+
+    pub async fn list_file_transfers(&self, device_id: Option<&str>) -> Vec<TransferItem> {
+        self.transfers.list_transfers(device_id).await
+    }
+
+    pub async fn pause_file_transfer(
+        &self,
+        transfer_id: &str,
+    ) -> Result<TransferItem, SynkroClientError> {
+        self.transfers.pause_transfer(transfer_id).await
+    }
+
+    pub async fn resume_file_transfer(
+        &self,
+        transfer_id: &str,
+    ) -> Result<TransferItem, SynkroClientError> {
+        let existing = self
+            .transfers
+            .get_transfer(transfer_id)
+            .await
+            .ok_or_else(|| {
+                SynkroClientError::Transport(format!("unknown transfer_id: {transfer_id}"))
+            })?;
+        let (http, auth) = self.require_device_handles(&existing.device_id).await?;
+        self.transfers
+            .resume_transfer(transfer_id, http, auth)
+            .await
+    }
+
+    pub async fn cancel_file_transfer(
+        &self,
+        transfer_id: &str,
+    ) -> Result<TransferItem, SynkroClientError> {
+        let device_id = self
+            .transfers
+            .get_transfer(transfer_id)
+            .await
+            .map(|t| t.device_id);
+        let (http, auth) = match device_id {
+            Some(ref d) => match self.require_device_handles(d).await {
+                Ok((h, a)) => (Some(h), Some(a)),
+                Err(_) => (None, None),
+            },
+            None => (None, None),
+        };
+        self.transfers
+            .cancel_transfer(transfer_id, http, auth)
+            .await
+    }
+
+    pub async fn get_command_catalog(
+        &self,
+        device_id: &str,
+    ) -> Result<CommandCatalogResponse, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            async move { client.get_command_catalog(&token).await }
+        })
+        .await
+    }
+
+    pub async fn execute_command(
+        &self,
+        device_id: &str,
+        request: ExecuteCommandRequest,
+    ) -> Result<CommandJob, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let req = request.clone();
+            async move { client.execute_command(&token, &req).await }
+        })
+        .await
+    }
+
+    pub async fn get_command_job(
+        &self,
+        device_id: &str,
+        command_id: &str,
+    ) -> Result<CommandJob, SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let cid = command_id.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let cid = cid.clone();
+            async move { client.get_command_job(&token, &cid).await }
+        })
+        .await
+    }
+
+    pub async fn cancel_command_job(
+        &self,
+        device_id: &str,
+        command_id: &str,
+    ) -> Result<(), SynkroClientError> {
+        let (http, auth) = self.require_device_handles(device_id).await?;
+        let cid = command_id.to_owned();
+        auth.execute_with_auth(|token| {
+            let client = Arc::clone(&http);
+            let cid = cid.clone();
+            async move { client.cancel_command_job(&token, &cid).await }
         })
         .await
     }
@@ -877,6 +1283,333 @@ async fn toggle_radio(
 }
 
 #[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_sms_conversations(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    limit: Option<u32>,
+    cursor: Option<String>,
+) -> Result<SmsConversationListResponse, String> {
+    state
+        .list_sms_conversations(&device_id, limit, cursor)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_sms_messages(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    thread_id: String,
+    limit: Option<u32>,
+    cursor: Option<String>,
+) -> Result<SmsMessageListResponse, String> {
+    state
+        .list_sms_messages(&device_id, &thread_id, limit, cursor)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn send_sms(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: SendSmsRequest,
+) -> Result<SendSmsResponse, String> {
+    state
+        .send_sms(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_sms_subscriptions(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<SmsSubscriptionListResponse, String> {
+    state
+        .list_sms_subscriptions(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_current_location(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    accuracy: Option<LocationAccuracyMode>,
+    timeout_ms: Option<u32>,
+    max_age_ms: Option<u64>,
+) -> Result<LocationFix, String> {
+    state
+        .get_current_location(&device_id, accuracy, timeout_ms, max_age_ms)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_location_config(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<LocationConfig, String> {
+    state
+        .get_location_config(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn update_location_config(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: UpdateLocationConfigRequest,
+) -> Result<LocationConfig, String> {
+    state
+        .update_location_config(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_location_history(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    since: Option<String>,
+    limit: Option<u32>,
+    cursor: Option<String>,
+) -> Result<LocationHistoryResponse, String> {
+    state
+        .get_location_history(&device_id, since, limit, cursor)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_storage_roots(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<StorageRootListResponse, String> {
+    state
+        .list_storage_roots(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_files(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    root_id: String,
+    remote_path: String,
+    limit: Option<u32>,
+    cursor: Option<String>,
+    sort: Option<String>,
+) -> Result<FileListResponse, String> {
+    state
+        .list_files(&device_id, &root_id, &remote_path, limit, cursor, sort)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn stat_file(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    root_id: String,
+    remote_path: String,
+    compute_sha256: Option<bool>,
+) -> Result<FileEntry, String> {
+    state
+        .stat_file(&device_id, &root_id, &remote_path, compute_sha256.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn create_directory(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: MkdirRequest,
+) -> Result<FileEntry, String> {
+    state
+        .create_directory(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn move_file(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: MoveFileRequest,
+) -> Result<FileEntry, String> {
+    state
+        .move_file(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn delete_file(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    root_id: String,
+    remote_path: String,
+    recursive: Option<bool>,
+) -> Result<(), String> {
+    state
+        .delete_file(&device_id, &root_id, &remote_path, recursive.unwrap_or(false))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn enqueue_file_upload(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    root_id: String,
+    remote_path: String,
+    local_path: String,
+    overwrite: Option<bool>,
+) -> Result<TransferItem, String> {
+    state
+        .enqueue_file_upload(
+            &device_id,
+            root_id,
+            remote_path,
+            local_path,
+            overwrite.unwrap_or(true),
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn enqueue_file_download(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    root_id: String,
+    remote_path: String,
+    local_path: String,
+) -> Result<TransferItem, String> {
+    state
+        .enqueue_file_download(&device_id, root_id, remote_path, local_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn list_file_transfers(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: Option<String>,
+) -> Result<Vec<TransferItem>, String> {
+    Ok(state.list_file_transfers(device_id.as_deref()).await)
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn pause_file_transfer(
+    state: tauri::State<'_, DesktopAppState>,
+    transfer_id: String,
+) -> Result<TransferItem, String> {
+    state
+        .pause_file_transfer(&transfer_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn resume_file_transfer(
+    state: tauri::State<'_, DesktopAppState>,
+    transfer_id: String,
+) -> Result<TransferItem, String> {
+    state
+        .resume_file_transfer(&transfer_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn cancel_file_transfer(
+    state: tauri::State<'_, DesktopAppState>,
+    transfer_id: String,
+) -> Result<TransferItem, String> {
+    state
+        .cancel_file_transfer(&transfer_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_command_catalog(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+) -> Result<CommandCatalogResponse, String> {
+    state
+        .get_command_catalog(&device_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn execute_command(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    request: ExecuteCommandRequest,
+) -> Result<CommandJob, String> {
+    state
+        .execute_command(&device_id, request)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn get_command_job(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    command_id: String,
+) -> Result<CommandJob, String> {
+    state
+        .get_command_job(&device_id, &command_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
+#[tauri::command]
+async fn cancel_command_job(
+    state: tauri::State<'_, DesktopAppState>,
+    device_id: String,
+    command_id: String,
+) -> Result<(), String> {
+    state
+        .cancel_command_job(&device_id, &command_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "desktop-shell")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     use tauri::Manager as _;
@@ -894,6 +1627,7 @@ pub fn run() {
             let state = app.state::<DesktopAppState>();
             state.sync.spawn_tauri_event_bridge(app.handle().clone());
             state.mirror.spawn_tauri_event_bridge(app.handle().clone());
+            state.transfers.spawn_tauri_event_bridge(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -927,6 +1661,30 @@ pub fn run() {
             update_battery_config,
             get_connectivity,
             toggle_radio,
+            list_sms_conversations,
+            list_sms_messages,
+            send_sms,
+            list_sms_subscriptions,
+            get_current_location,
+            get_location_config,
+            update_location_config,
+            get_location_history,
+            list_storage_roots,
+            list_files,
+            stat_file,
+            create_directory,
+            move_file,
+            delete_file,
+            enqueue_file_upload,
+            enqueue_file_download,
+            list_file_transfers,
+            pause_file_transfer,
+            resume_file_transfer,
+            cancel_file_transfer,
+            get_command_catalog,
+            execute_command,
+            get_command_job,
+            cancel_command_job,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Synkro Desktop Tauri application");

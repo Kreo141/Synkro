@@ -2,10 +2,11 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { StreamSessionResponse } from "../../contracts/v1.ts";
-import type {
-  DesktopTransport,
-  DeviceProfile,
-  MirrorTelemetry,
+import {
+  createStubDesktopTransport,
+  type DesktopTransport,
+  type DeviceProfile,
+  type MirrorTelemetry,
 } from "../../lib/tauri.ts";
 import { ScreenMirrorPanel } from "./ScreenMirrorPanel.tsx";
 import {
@@ -49,75 +50,26 @@ const SAMPLE_DEVICE: DeviceProfile = {
 function createMirrorMockTransport(
   overrides: Partial<DesktopTransport> = {},
 ): DesktopTransport {
-  return {
-    isNativeTauri: () => true,
+  return createStubDesktopTransport({
     getDesktopRuntimeInfo: async () => ({
       app_version: "0.1.0",
       contract_version: "1.0.0",
       sbsp_protocol: "sbsp/1",
       native_video_enabled: true,
     }),
-    getHostDefaults: async () => ({
-      client_os: "linux",
-      client_name: "workstation",
-    }),
     listDeviceProfiles: async () => [SAMPLE_DEVICE],
-    getDeviceAuthState: async () => "authenticated",
-    fetchDeviceHealth: async () => {
-      throw new Error("unused");
-    },
     pairDevice: async () => SAMPLE_DEVICE,
-    fetchDeviceStatus: async () => {
-      throw new Error("unused");
-    },
-    fetchDeviceCapabilities: async () => {
-      throw new Error("unused");
-    },
-    connectDeviceEvents: async () => {},
-    disconnectDeviceEvents: async () => {},
-    revokeDevice: async () => {},
-    removeLocalDeviceProfile: async () => {},
     startMirrorSession: async () => ({
       session: SAMPLE_SESSION,
       launched: true,
       message: "Native mirror window launched.",
     }),
-    stopMirrorSession: async () => {},
-    sendMirrorGlobalAction: async () => {},
-    sendMirrorClipboard: async () => {},
-    sendMirrorText: async () => {},
-    requestMirrorKeyframe: async () => {},
-    updateMirrorSession: async () => {
-      throw new Error("unused");
-    },
     setMirrorScreenOff: async (turnScreenOff) => ({
       ...SAMPLE_SESSION,
       turn_screen_off: turnScreenOff,
     }),
-    listNotifications: async () => ({ items: [] }),
-    dismissNotification: async () => {},
-    dismissAllNotifications: async () => {},
-    invokeNotificationAction: async () => {},
-    fetchNotificationIcon: async () => "data:image/png;base64,",
-    getBattery: async () => {
-      throw new Error("unused");
-    },
-    getBatteryConfig: async () => {
-      throw new Error("unused");
-    },
-    updateBatteryConfig: async () => {
-      throw new Error("unused");
-    },
-    getConnectivity: async () => {
-      throw new Error("unused");
-    },
-    toggleRadio: async () => {
-      throw new Error("unused");
-    },
-    listenDeviceEvents: async () => () => {},
-    listenMirrorEvents: async () => () => {},
     ...overrides,
-  };
+  });
 }
 
 describe("ScreenMirrorStore lifecycle & live child telemetry (C-08 & C-09)", () => {

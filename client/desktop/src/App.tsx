@@ -6,7 +6,11 @@ import {
   SYNKRO_SBSP_PROTOCOL,
   type FeatureCapabilitiesMap,
 } from "./contracts/v1.ts";
-import { CONSOLE_FEATURE_ID } from "./features/console/index.ts";
+import {
+  CONSOLE_FEATURE_ID,
+  ConsolePanel,
+  useConsoleStore,
+} from "./features/console/index.ts";
 import {
   CapabilityBanner,
   ConnectionBadge,
@@ -15,8 +19,16 @@ import {
   PairingWizard,
   useDevicesStore,
 } from "./features/devices/index.ts";
-import { FILES_FEATURE_ID } from "./features/files/index.ts";
-import { LOCATION_FEATURE_ID } from "./features/location/index.ts";
+import {
+  FILES_FEATURE_ID,
+  FileExplorerPanel,
+  useFilesStore,
+} from "./features/files/index.ts";
+import {
+  LOCATION_FEATURE_ID,
+  LocationPanel,
+  useLocationStore,
+} from "./features/location/index.ts";
 import {
   NOTIFICATIONS_FEATURE_ID,
   NotificationCenterPanel,
@@ -27,7 +39,11 @@ import {
   ScreenMirrorPanel,
   useScreenMirrorStore,
 } from "./features/screen-controls/index.ts";
-import { SMS_FEATURE_ID } from "./features/sms/index.ts";
+import {
+  SMS_FEATURE_ID,
+  SmsPanel,
+  useSmsStore,
+} from "./features/sms/index.ts";
 import {
   TELEMETRY_FEATURE_ID,
   TelemetryPanel,
@@ -215,6 +231,114 @@ export function App() {
   const clearTelemetryRadioError = useTelemetryStore((s) => s.clearRadioError);
   const handleTelemetryEvent = useTelemetryStore((s) => s.handleDeviceEvent);
 
+  const smsConversationsByDevice = useSmsStore((s) => s.conversationsByDevice);
+  const smsConversationsHasMoreByDevice = useSmsStore(
+    (s) => s.conversationsHasMoreByDevice,
+  );
+  const smsMessagesByDeviceThread = useSmsStore(
+    (s) => s.messagesByDeviceThread,
+  );
+  const smsMessagesHasMoreByDeviceThread = useSmsStore(
+    (s) => s.messagesHasMoreByDeviceThread,
+  );
+  const smsSubscriptionsByDevice = useSmsStore((s) => s.subscriptionsByDevice);
+  const smsSelectedThreadByDevice = useSmsStore((s) => s.selectedThreadByDevice);
+  const smsSearchQuery = useSmsStore((s) => s.searchQuery);
+  const smsLoadingConversationsByDevice = useSmsStore(
+    (s) => s.loadingConversationsByDevice,
+  );
+  const smsLoadingMessagesByDevice = useSmsStore(
+    (s) => s.loadingMessagesByDevice,
+  );
+  const smsSendingByDevice = useSmsStore((s) => s.sendingByDevice);
+  const smsErrorByDevice = useSmsStore((s) => s.errorByDevice);
+  const smsSendFeedbackByDevice = useSmsStore((s) => s.sendFeedbackByDevice);
+  const loadSmsInbox = useSmsStore((s) => s.loadInbox);
+  const loadMoreSmsConversations = useSmsStore((s) => s.loadMoreConversations);
+  const selectSmsThread = useSmsStore((s) => s.selectThread);
+  const loadMoreSmsMessages = useSmsStore((s) => s.loadMoreMessages);
+  const sendSmsMessage = useSmsStore((s) => s.sendMessage);
+  const setSmsSearchQuery = useSmsStore((s) => s.setSearchQuery);
+  const clearSmsFeedback = useSmsStore((s) => s.clearFeedback);
+  const handleSmsEvent = useSmsStore((s) => s.handleDeviceEvent);
+
+  const locLatestFixByDevice = useLocationStore((s) => s.latestFixByDevice);
+  const locHistoryByDevice = useLocationStore((s) => s.historyByDevice);
+  const locHistoryHasMoreByDevice = useLocationStore(
+    (s) => s.historyHasMoreByDevice,
+  );
+  const locConfigByDevice = useLocationStore((s) => s.configByDevice);
+  const locStateNoticeByDevice = useLocationStore((s) => s.stateNoticeByDevice);
+  const locLoadingByDevice = useLocationStore((s) => s.loadingByDevice);
+  const locFetchingCurrentByDevice = useLocationStore(
+    (s) => s.fetchingCurrentByDevice,
+  );
+  const locSavingConfigByDevice = useLocationStore(
+    (s) => s.savingConfigByDevice,
+  );
+  const locErrorByDevice = useLocationStore((s) => s.errorByDevice);
+  const locFeedbackByDevice = useLocationStore((s) => s.feedbackByDevice);
+  const loadLocation = useLocationStore((s) => s.loadLocation);
+  const loadMoreLocationHistory = useLocationStore((s) => s.loadMoreHistory);
+  const refreshCurrentLocation = useLocationStore(
+    (s) => s.refreshCurrentLocation,
+  );
+  const saveLocationConfig = useLocationStore((s) => s.saveLocationConfig);
+  const clearLocationFeedback = useLocationStore((s) => s.clearFeedback);
+  const handleLocationEvent = useLocationStore((s) => s.handleDeviceEvent);
+
+  const fileRootsByDevice = useFilesStore((s) => s.rootsByDevice);
+  const fileActiveRootByDevice = useFilesStore((s) => s.activeRootByDevice);
+  const fileCurrentPathByDevice = useFilesStore((s) => s.currentPathByDevice);
+  const fileEntriesByDevice = useFilesStore((s) => s.entriesByDevice);
+  const fileHasMoreByDevice = useFilesStore((s) => s.hasMoreByDevice);
+  const fileSortMode = useFilesStore((s) => s.sortMode);
+  const transfersById = useFilesStore((s) => s.transfersById);
+  const sha256ByPath = useFilesStore((s) => s.sha256ByPath);
+  const filesLoadingByDevice = useFilesStore((s) => s.loadingByDevice);
+  const filesBusyActionByDevice = useFilesStore((s) => s.busyActionByDevice);
+  const filesErrorByDevice = useFilesStore((s) => s.errorByDevice);
+  const filesFeedbackByDevice = useFilesStore((s) => s.feedbackByDevice);
+  const loadRootsAndBrowse = useFilesStore((s) => s.loadRootsAndBrowse);
+  const selectFileRoot = useFilesStore((s) => s.selectRoot);
+  const browseFilePath = useFilesStore((s) => s.browsePath);
+  const loadMoreFileEntries = useFilesStore((s) => s.loadMoreEntries);
+  const setFileSortMode = useFilesStore((s) => s.setSortMode);
+  const createFileFolder = useFilesStore((s) => s.createFolder);
+  const renameOrMoveFile = useFilesStore((s) => s.renameOrMove);
+  const deleteFileEntry = useFilesStore((s) => s.deleteEntry);
+  const computeFileChecksum = useFilesStore((s) => s.computeChecksum);
+  const startFileUpload = useFilesStore((s) => s.startUpload);
+  const startFileDownload = useFilesStore((s) => s.startDownload);
+  const pauseFileTransfer = useFilesStore((s) => s.pauseTransfer);
+  const resumeFileTransfer = useFilesStore((s) => s.resumeTransfer);
+  const cancelFileTransfer = useFilesStore((s) => s.cancelTransfer);
+  const handleTransferEvent = useFilesStore((s) => s.handleTransferEvent);
+  const clearFilesFeedback = useFilesStore((s) => s.clearFeedback);
+
+  const consoleCatalogByDevice = useConsoleStore((s) => s.catalogByDevice);
+  const consoleJobsByDevice = useConsoleStore((s) => s.jobsByDevice);
+  const consoleActiveJobIdByDevice = useConsoleStore(
+    (s) => s.activeJobIdByDevice,
+  );
+  const consoleOutputByCommandId = useConsoleStore((s) => s.outputByCommandId);
+  const consoleLoadingCatalogByDevice = useConsoleStore(
+    (s) => s.loadingCatalogByDevice,
+  );
+  const consoleExecutingByDevice = useConsoleStore((s) => s.executingByDevice);
+  const consoleCancelingByCommandId = useConsoleStore(
+    (s) => s.cancelingByCommandId,
+  );
+  const consoleErrorByDevice = useConsoleStore((s) => s.errorByDevice);
+  const loadCommandCatalog = useConsoleStore((s) => s.loadCatalog);
+  const executeCommandTemplate = useConsoleStore((s) => s.executeTemplate);
+  const executeRawShell = useConsoleStore((s) => s.executeShell);
+  const cancelCommandJob = useConsoleStore((s) => s.cancelJob);
+  const selectConsoleJob = useConsoleStore((s) => s.selectJob);
+  const clearConsoleOutput = useConsoleStore((s) => s.clearOutput);
+  const clearConsoleError = useConsoleStore((s) => s.clearError);
+  const handleConsoleEvent = useConsoleStore((s) => s.handleDeviceEvent);
+
   useEffect(() => {
     const transport = getDesktopTransport();
     void loadProfiles();
@@ -222,11 +346,15 @@ export function App() {
 
     let unlistenDevices: (() => void) | null = null;
     let unlistenMirror: (() => void) | null = null;
+    let unlistenTransfers: (() => void) | null = null;
     void transport
       .listenDeviceEvents((envelope) => {
         handleDeviceEvent(envelope);
         handleNotificationEvent(envelope);
         handleTelemetryEvent(envelope);
+        handleSmsEvent(envelope);
+        handleLocationEvent(envelope);
+        handleConsoleEvent(envelope);
       })
       .then((fn) => {
         unlistenDevices = fn;
@@ -234,20 +362,49 @@ export function App() {
     void transport.listenMirrorEvents(handleMirrorEvent).then((fn) => {
       unlistenMirror = fn;
     });
+    void transport.listenTransferEvents(handleTransferEvent).then((fn) => {
+      unlistenTransfers = fn;
+    });
     return () => {
       if (unlistenDevices) unlistenDevices();
       if (unlistenMirror) unlistenMirror();
+      if (unlistenTransfers) unlistenTransfers();
     };
   }, [
     loadProfiles,
     handleDeviceEvent,
     handleNotificationEvent,
     handleTelemetryEvent,
+    handleSmsEvent,
+    handleLocationEvent,
+    handleConsoleEvent,
     handleMirrorEvent,
+    handleTransferEvent,
   ]);
 
   const activeDevice =
     profiles.find((p) => p.device_id === selectedDeviceId) ?? null;
+
+  useEffect(() => {
+    if (!activeDevice || activeDevice.connection_state !== "connected") return;
+    if (activeModule === SMS_FEATURE_ID) {
+      void loadSmsInbox(activeDevice.device_id);
+    } else if (activeModule === LOCATION_FEATURE_ID) {
+      void loadLocation(activeDevice.device_id);
+    } else if (activeModule === FILES_FEATURE_ID) {
+      void loadRootsAndBrowse(activeDevice.device_id);
+    } else if (activeModule === CONSOLE_FEATURE_ID) {
+      void loadCommandCatalog(activeDevice.device_id);
+    }
+  }, [
+    activeDevice?.device_id,
+    activeDevice?.connection_state,
+    activeModule,
+    loadSmsInbox,
+    loadLocation,
+    loadRootsAndBrowse,
+    loadCommandCatalog,
+  ]);
   const activeAlerts = activeDevice
     ? (deviceAlerts[activeDevice.device_id] ?? [])
     : [];
@@ -522,43 +679,255 @@ export function App() {
                 clearTelemetryRadioError(activeDevice.device_id);
               }}
             />
+          ) : activeModule === SMS_FEATURE_ID ? (
+            (() => {
+              const selectedThreadId =
+                smsSelectedThreadByDevice[activeDevice.device_id] ?? null;
+              const threadMessages = selectedThreadId
+                ? (smsMessagesByDeviceThread[activeDevice.device_id]?.[
+                    selectedThreadId
+                  ] ?? [])
+                : [];
+              const threadHasMore = selectedThreadId
+                ? Boolean(
+                    smsMessagesHasMoreByDeviceThread[activeDevice.device_id]?.[
+                      selectedThreadId
+                    ],
+                  )
+                : false;
+              return (
+                <SmsPanel
+                  key={activeDevice.device_id}
+                  device={activeDevice}
+                  conversations={
+                    smsConversationsByDevice[activeDevice.device_id] ?? []
+                  }
+                  conversationsHasMore={Boolean(
+                    smsConversationsHasMoreByDevice[activeDevice.device_id],
+                  )}
+                  selectedThreadId={selectedThreadId}
+                  messages={threadMessages}
+                  messagesHasMore={threadHasMore}
+                  subscriptions={
+                    smsSubscriptionsByDevice[activeDevice.device_id] ?? []
+                  }
+                  searchQuery={smsSearchQuery}
+                  loadingConversations={Boolean(
+                    smsLoadingConversationsByDevice[activeDevice.device_id],
+                  )}
+                  loadingMessages={Boolean(
+                    smsLoadingMessagesByDevice[activeDevice.device_id],
+                  )}
+                  sending={Boolean(smsSendingByDevice[activeDevice.device_id])}
+                  error={smsErrorByDevice[activeDevice.device_id] ?? null}
+                  sendFeedback={
+                    smsSendFeedbackByDevice[activeDevice.device_id] ?? null
+                  }
+                  onRefresh={() => {
+                    void loadSmsInbox(activeDevice.device_id);
+                  }}
+                  onLoadMoreConversations={() => {
+                    void loadMoreSmsConversations(activeDevice.device_id);
+                  }}
+                  onSelectThread={(tid) => {
+                    void selectSmsThread(activeDevice.device_id, tid);
+                  }}
+                  onLoadMoreMessages={(tid) => {
+                    void loadMoreSmsMessages(activeDevice.device_id, tid);
+                  }}
+                  onSendMessage={(recipient, body, subId, tid) =>
+                    sendSmsMessage(
+                      activeDevice.device_id,
+                      recipient,
+                      body,
+                      subId,
+                      tid,
+                    )
+                  }
+                  onSearchChange={setSmsSearchQuery}
+                  onClearFeedback={() => {
+                    clearSmsFeedback(activeDevice.device_id);
+                  }}
+                />
+              );
+            })()
+          ) : activeModule === LOCATION_FEATURE_ID ? (
+            <LocationPanel
+              key={activeDevice.device_id}
+              device={activeDevice}
+              latestFix={locLatestFixByDevice[activeDevice.device_id] ?? null}
+              history={locHistoryByDevice[activeDevice.device_id] ?? []}
+              historyHasMore={Boolean(
+                locHistoryHasMoreByDevice[activeDevice.device_id],
+              )}
+              config={locConfigByDevice[activeDevice.device_id] ?? null}
+              stateNotice={
+                locStateNoticeByDevice[activeDevice.device_id] ?? null
+              }
+              loading={Boolean(locLoadingByDevice[activeDevice.device_id])}
+              fetchingCurrent={Boolean(
+                locFetchingCurrentByDevice[activeDevice.device_id],
+              )}
+              savingConfig={Boolean(
+                locSavingConfigByDevice[activeDevice.device_id],
+              )}
+              error={locErrorByDevice[activeDevice.device_id] ?? null}
+              feedback={locFeedbackByDevice[activeDevice.device_id] ?? null}
+              onRefreshAll={() => {
+                void loadLocation(activeDevice.device_id);
+              }}
+              onFetchCurrent={(acc) =>
+                refreshCurrentLocation(activeDevice.device_id, acc)
+              }
+              onSaveConfig={(req) =>
+                saveLocationConfig(activeDevice.device_id, req)
+              }
+              onLoadMoreHistory={() => {
+                void loadMoreLocationHistory(activeDevice.device_id);
+              }}
+              onClearFeedback={() => {
+                clearLocationFeedback(activeDevice.device_id);
+              }}
+            />
+          ) : activeModule === FILES_FEATURE_ID ? (
+            <FileExplorerPanel
+              deviceId={activeDevice.device_id}
+              deviceName={activeDevice.device_name}
+              connected={activeDevice.connection_state === "connected"}
+              roots={fileRootsByDevice[activeDevice.device_id] ?? []}
+              activeRootId={fileActiveRootByDevice[activeDevice.device_id] ?? ""}
+              currentPath={fileCurrentPathByDevice[activeDevice.device_id] ?? "/"}
+              entries={fileEntriesByDevice[activeDevice.device_id] ?? []}
+              hasMore={Boolean(fileHasMoreByDevice[activeDevice.device_id])}
+              sortMode={fileSortMode}
+              transfers={Object.values(transfersById)
+                .filter((t) => t.device_id === activeDevice.device_id)
+                .sort((a, b) => b.created_at_ms - a.created_at_ms)}
+              sha256ByPath={sha256ByPath}
+              loading={Boolean(filesLoadingByDevice[activeDevice.device_id])}
+              busyAction={Boolean(filesBusyActionByDevice[activeDevice.device_id])}
+              error={filesErrorByDevice[activeDevice.device_id] ?? null}
+              feedback={filesFeedbackByDevice[activeDevice.device_id] ?? null}
+              onRefreshRoots={() => {
+                void loadRootsAndBrowse(activeDevice.device_id);
+              }}
+              onSelectRoot={(rootId) => {
+                void selectFileRoot(activeDevice.device_id, rootId);
+              }}
+              onNavigate={(remotePath) => {
+                const rootId = fileActiveRootByDevice[activeDevice.device_id];
+                if (rootId) {
+                  void browseFilePath(activeDevice.device_id, rootId, remotePath);
+                }
+              }}
+              onLoadMore={() => {
+                void loadMoreFileEntries(activeDevice.device_id);
+              }}
+              onSortChange={(sort) => {
+                void setFileSortMode(activeDevice.device_id, sort);
+              }}
+              onCreateFolder={(name) => {
+                void createFileFolder(activeDevice.device_id, name);
+              }}
+              onRenameOrMove={(src, dest) => {
+                void renameOrMoveFile(activeDevice.device_id, src, dest, false);
+              }}
+              onDelete={(remotePath, recursive) => {
+                void deleteFileEntry(activeDevice.device_id, remotePath, recursive);
+              }}
+              onComputeChecksum={(remotePath) => {
+                void computeFileChecksum(activeDevice.device_id, remotePath);
+              }}
+              onUpload={(localPath, remotePath, overwrite) => {
+                void startFileUpload(
+                  activeDevice.device_id,
+                  localPath,
+                  remotePath,
+                  overwrite,
+                );
+              }}
+              onDownload={(remotePath, localPath) => {
+                void startFileDownload(activeDevice.device_id, remotePath, localPath);
+              }}
+              onPauseTransfer={(transferId) => {
+                void pauseFileTransfer(transferId);
+              }}
+              onResumeTransfer={(transferId) => {
+                void resumeFileTransfer(transferId);
+              }}
+              onCancelTransfer={(transferId) => {
+                void cancelFileTransfer(transferId);
+              }}
+              onDismissFeedback={() => {
+                clearFilesFeedback(activeDevice.device_id);
+              }}
+            />
+          ) : activeModule === CONSOLE_FEATURE_ID ? (
+            (() => {
+              const jobs = consoleJobsByDevice[activeDevice.device_id] ?? [];
+              const activeJobId =
+                consoleActiveJobIdByDevice[activeDevice.device_id] ??
+                jobs[0]?.command_id ??
+                null;
+              return (
+                <ConsolePanel
+                  deviceName={activeDevice.device_name}
+                  connected={activeDevice.connection_state === "connected"}
+                  catalog={consoleCatalogByDevice[activeDevice.device_id] ?? null}
+                  jobs={jobs}
+                  activeJobId={activeJobId}
+                  activeOutputChunks={
+                    activeJobId ? (consoleOutputByCommandId[activeJobId] ?? []) : []
+                  }
+                  loadingCatalog={Boolean(
+                    consoleLoadingCatalogByDevice[activeDevice.device_id],
+                  )}
+                  executing={Boolean(
+                    consoleExecutingByDevice[activeDevice.device_id],
+                  )}
+                  cancelingActive={Boolean(
+                    activeJobId && consoleCancelingByCommandId[activeJobId],
+                  )}
+                  error={consoleErrorByDevice[activeDevice.device_id] ?? null}
+                  onRefreshCatalog={() => {
+                    void loadCommandCatalog(activeDevice.device_id);
+                  }}
+                  onExecuteTemplate={(templateId, args, streamOutput) => {
+                    void executeCommandTemplate(
+                      activeDevice.device_id,
+                      templateId,
+                      args,
+                      { streamOutput },
+                    );
+                  }}
+                  onExecuteShell={(cmd, streamOutput) => {
+                    void executeRawShell(activeDevice.device_id, cmd, {
+                      streamOutput,
+                    });
+                  }}
+                  onCancelJob={(commandId) => {
+                    void cancelCommandJob(activeDevice.device_id, commandId);
+                  }}
+                  onSelectJob={(commandId) => {
+                    selectConsoleJob(activeDevice.device_id, commandId);
+                  }}
+                  onClearOutput={(commandId) => {
+                    clearConsoleOutput(commandId);
+                  }}
+                  onDismissError={() => {
+                    clearConsoleError(activeDevice.device_id);
+                  }}
+                />
+              );
+            })()
           ) : (
             <section className="rounded-xl border border-synkro-border bg-synkro-surface p-6 max-w-3xl space-y-3">
               <h2 className="text-base font-semibold text-white">
                 {activeNavItem?.label}
               </h2>
               <p className="text-xs text-slate-400">
-                Scheduled in Milestone task <code>{activeNavItem?.task}</code>.
-                Live device capability state is already wired from{" "}
-                <code>GET /api/v1/capabilities</code> and WebSocket{" "}
-                <code>capability.changed</code>.
+                Select a connected device module from the sidebar.
               </p>
-              {activeNavItem?.capabilityKey &&
-                activeDevice.last_capabilities && (
-                  <div className="rounded-lg border border-synkro-border bg-synkro-bg p-3.5 text-xs space-y-1.5">
-                    <div>
-                      <span className="text-slate-400">Current status: </span>
-                      <span className="font-mono text-sky-300">
-                        {
-                          activeDevice.last_capabilities.features[
-                            activeNavItem.capabilityKey
-                          ].status
-                        }
-                      </span>
-                    </div>
-                    {activeDevice.last_capabilities.features[
-                      activeNavItem.capabilityKey
-                    ].remediation && (
-                      <div className="text-amber-300">
-                        {
-                          activeDevice.last_capabilities.features[
-                            activeNavItem.capabilityKey
-                          ].remediation
-                        }
-                      </div>
-                    )}
-                  </div>
-                )}
             </section>
           )}
         </main>
