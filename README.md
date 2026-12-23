@@ -22,7 +22,11 @@ Synkro lets you mirror and control your Android phone from a Linux or Windows de
 
 ## Try it
 
-1. Download `synkro-android-debug-apk` from [Android Server CI](https://github.com/Kreo141/Synkro/actions/workflows/android-server.yml) (or release artifacts from [Release Packaging CI](.github/workflows/release.yml)) and `synkro-desktop-linux` or `synkro-desktop-windows` from [Desktop Client CI](https://github.com/Kreo141/Synkro/actions/workflows/desktop-client.yml) for the same commit. Keep the Windows LGPL-2.1 FFmpeg DLLs beside the executable. On Linux, run `chmod +x synkro-desktop && ./synkro-desktop` with the matching FFmpeg and WebKitGTK runtimes.
+1. Download a matching Android + desktop pair from the [GitHub Releases](https://github.com/Kreo141/Synkro/releases) page (always pick both files from the same release):
+   - **Android preview:** `synkro-android-debug.apk` — install this APK for testing (`synkro-android-app-release-unsigned.apk` must be signed before Android can install it).
+   - **Linux x86_64 (including Linux Mint):** `synkro-desktop-linux-x86_64.tar.gz` — extract and run `chmod +x synkro-desktop && ./synkro-desktop` with the matching FFmpeg and WebKitGTK runtimes.
+   - **Windows x86_64:** `synkro-desktop-windows-x86_64.zip` — extract and keep the LGPL-2.1 FFmpeg DLLs beside the executable.
+   - *(Optional)* Verify downloads against `SHA256SUMS.txt` from the same release, or use matching commit artifacts from [Android Server CI](https://github.com/Kreo141/Synkro/actions/workflows/android-server.yml) and [Desktop Client CI](https://github.com/Kreo141/Synkro/actions/workflows/desktop-client.yml) for untagged builds.
 2. Put both devices on your private tailnet. Allow TCP 8443 for HTTPS/WSS and 8444 for the SBSP/1 stream between them. Keep both ports off the public internet.
 3. Install the APK, follow the onboarding steps (Tailscale, Shizuku, Android 13–16 Restricted Settings) in [FINAL_PHYSICAL_TEST_RUNBOOK.md](management/FINAL_PHYSICAL_TEST_RUNBOOK.md), tap **Start Server**, and pair from the Desktop Pairing Wizard.
 4. Connect WSS to access Screen Mirroring, Notifications, SMS Inbox, File Explorer, Location Map, Remote Console, and Battery & Connectivity telemetry.
