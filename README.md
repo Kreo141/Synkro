@@ -24,7 +24,7 @@ Synkro lets you mirror and control your Android phone from a Linux or Windows de
 
 1. Download a matching Android + desktop pair from the [GitHub Releases](https://github.com/Kreo141/Synkro/releases) page (always pick both files from the same release):
    - **Android preview:** `synkro-android-debug.apk` — install this APK for testing (`synkro-android-app-release-unsigned.apk` must be signed before Android can install it).
-   - **Linux x86_64 (including Linux Mint):** `synkro-desktop-linux-x86_64.tar.gz` — extract and run `chmod +x synkro-desktop && ./synkro-desktop` with the matching FFmpeg and WebKitGTK runtimes.
+   - **Linux x86_64 (Debian 13, Ubuntu 24.04+, Linux Mint 22.x):** `synkro-desktop-linux-x86_64.tar.gz` — extract, keep `lib/` beside the binary, and run `./synkro-desktop-linux-x86_64/synkro-desktop` (LGPL FFmpeg shared libraries are bundled; only standard WebKitGTK 4.1 / GTK 3 system runtimes are required).
    - **Windows x86_64:** `synkro-desktop-windows-x86_64.zip` — extract and keep the LGPL-2.1 FFmpeg DLLs beside the executable.
    - *(Optional)* Verify downloads against `SHA256SUMS.txt` from the same release, or use matching commit artifacts from [Android Server CI](https://github.com/Kreo141/Synkro/actions/workflows/android-server.yml) and [Desktop Client CI](https://github.com/Kreo141/Synkro/actions/workflows/desktop-client.yml) for untagged builds.
 2. Put both devices on your private tailnet. Allow TCP 8443 for HTTPS/WSS and 8444 for the SBSP/1 stream between them. Keep both ports off the public internet.

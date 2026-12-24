@@ -73,7 +73,7 @@ Run the checks below in order on your physical Android phone(s) and Desktop (Lin
 ### Gate M6 — Compatibility Matrix & 24-Hour Soak (`I-07`, `I-08`)
 - [ ] **Multi-Device / OS Matrix:** Test across available Android versions (API 29–36; AOSP/Pixel, Samsung One UI, Xiaomi HyperOS, Infinix/Transsion) and Desktop platforms (Linux X11/Wayland with VA-API/SW decode, Windows 10/11 with D3D11VA/SW decode).
 - [ ] **24-Hour Stability Soak & Reboot Recovery:** Run Synkro over 24 hours across network switches, screen mirror bursts, idle Doze, and an Android reboot (verifying `SynkroBootReceiver` + `ServerWatchdogWorker` recovery and persistent SPKI fingerprint stability).
-- [ ] **Release Signing & Packaging Verification:** Run `.github/workflows/release.yml` (or tag `v1.0.0`), verify Android APK installs cleanly, Windows archive runs with bundled LGPL-2.1 FFmpeg DLLs + `FFMPEG_LGPL_LICENSE.txt`, and Linux binary launches cleanly.
+- [ ] **Release Signing & Packaging Verification:** Run `.github/workflows/release.yml` (or tag `v1.0.0`), verify Android APK installs cleanly, Windows archive runs with bundled LGPL-2.1 FFmpeg DLLs + `FFMPEG_LGPL_LICENSE.txt`, and Linux archive launches cleanly with bundled LGPL FFmpeg `.so` libraries + `FFMPEG_LGPL_LICENSE.txt`.
 
 ---
 

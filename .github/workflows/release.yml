@@ -104,7 +104,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Linux Tauri v2 & LGPL FFmpeg 6.1 dependencies
+      - name: Install Linux Tauri v2, Clang & ELF packaging dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -117,12 +117,59 @@ jobs:
             pkg-config \
             clang \
             libclang-dev \
-            libavcodec-dev \
-            libavutil-dev \
-            libswscale-dev \
-            libavformat-dev \
-            libavdevice-dev \
-            libavfilter-dev
+            patchelf \
+            xz-utils \
+            jq
+
+      - name: Download & audit LGPL FFmpeg shared libs (Linux)
+        if: runner.os == 'Linux'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_JSON=$(curl -fsSL \
+            -H "User-Agent: Synkro-Release" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest")
+          ASSET_LINE=$(echo "$RELEASE_JSON" | jq -r '
+            [ .assets[] | select(.name | test("linux64-lgpl-shared.*\\.tar\\.xz$")) ] as $all
+            | (
+                ($all | map(select(.name | test("^ffmpeg-n8\\.1-"))) | first)
+                // ($all | map(select(.name | test("^ffmpeg-n8\\.0-"))) | first)
+                // ($all | map(select(.name | test("^ffmpeg-n7\\.1-"))) | first)
+                // ($all | map(select(.name | test("^ffmpeg-n[78]\\."))) | first)
+                // ($all | map(select(.name | test("^ffmpeg-n[0-9]+\\."))) | first)
+                // ($all | first)
+              )
+            | select(. != null)
+            | "\(.name)\t\(.browser_download_url)"
+          ')
+          IFS=$'\t' read -r ASSET_NAME ASSET_URL <<< "$ASSET_LINE"
+          if [[ -z "${ASSET_NAME:-}" || -z "${ASSET_URL:-}" ]]; then
+            echo "ERROR: No LGPL linux64-lgpl-shared asset found in BtbN latest release" >&2
+            exit 1
+          fi
+          if [[ "$ASSET_NAME" == *-gpl-* || "$ASSET_NAME" == *nonfree* ]]; then
+            echo "LGPL COMPLIANCE VIOLATION: Refusing non-LGPL FFmpeg asset ${ASSET_NAME}" >&2
+            exit 1
+          fi
+          echo "Audited LGPL FFmpeg asset: ${ASSET_NAME}"
+          TARBALL="${RUNNER_TEMP}/ffmpeg-lgpl.tar.xz"
+          DEST="${RUNNER_TEMP}/ffmpeg-lgpl"
+          rm -rf "$DEST" && mkdir -p "$DEST"
+          curl -fsSL "$ASSET_URL" -o "$TARBALL"
+          tar -xJf "$TARBALL" -C "$DEST"
+          ROOT=$(find "$DEST" -maxdepth 1 -mindepth 1 -type d | head -n 1)
+          test -f "$ROOT/include/libavcodec/avcodec.h"
+          test -e "$ROOT/lib/libavcodec.so"
+          test -f "$ROOT/LICENSE.txt"
+          FFMPEG_VER=$(LD_LIBRARY_PATH="$ROOT/lib" "$ROOT/bin/ffmpeg" -version)
+          echo "$FFMPEG_VER" | head -n 4
+          if echo "$FFMPEG_VER" | grep -qE -- '--enable-gpl|--enable-nonfree'; then
+            echo "LGPL COMPLIANCE VIOLATION: FFmpeg configured with --enable-gpl or --enable-nonfree" >&2
+            exit 1
+          fi
+          echo "FFMPEG_DIR=$ROOT" >> "$GITHUB_ENV"
 
       - name: Verify dynamic LGPL-2.1 FFmpeg compliance (Linux)
         if: runner.os == 'Linux'
@@ -130,7 +177,7 @@ jobs:
           set -euo pipefail
           # Ensure Cargo.toml never enables static/gpl/nonfree ffmpeg crate features
           ! grep -v '^[[:space:]]*#' client/desktop/src-tauri/Cargo.toml | grep -iE 'ffmpeg.*(static|gpl|nonfree)'
-          pkg-config --modversion libavcodec libavutil libswscale
+          PKG_CONFIG_PATH="${FFMPEG_DIR}/lib/pkgconfig" pkg-config --modversion libavcodec libavutil libswscale
 
       - name: Download & audit LGPL-2.1 FFmpeg shared libs (Windows)
         if: runner.os == 'Windows'
@@ -142,7 +189,8 @@ jobs:
           if ($env:GH_TOKEN) { $headers["Authorization"] = "Bearer $($env:GH_TOKEN)" }
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest" -Headers $headers
           $lgplZips = $release.assets | Where-Object { $_.name -match 'win64-lgpl-shared.*\.zip$' }
-          $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n8\.0-' } | Select-Object -First 1
+          $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n8\.1-' } | Select-Object -First 1
+          if (-not $asset) { $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n8\.0-' } | Select-Object -First 1 }
           if (-not $asset) { $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n7\.1-' } | Select-Object -First 1 }
           if (-not $asset) { $asset = $lgplZips | Where-Object { $_.name -match '^ffmpeg-n[78]\.' } | Select-Object -First 1 }
           if (-not $asset) { $asset = $lgplZips | Select-Object -First 1 }
@@ -187,6 +235,8 @@ jobs:
           workspaces: client/desktop/src-tauri
 
       - name: Build standalone Tauri v2 Desktop release binary
+        env:
+          LD_LIBRARY_PATH: ${{ runner.os == 'Linux' && format('{0}/lib', env.FFMPEG_DIR) || '' }}
         run: cargo build --release --manifest-path client/desktop/src-tauri/Cargo.toml --features custom-protocol,native-video
 
       - name: Stage Linux release tarball & verify dynamic FFmpeg linkage
@@ -194,10 +244,53 @@ jobs:
         run: |
           set -euo pipefail
           STAGE="${RUNNER_TEMP}/release-linux"
-          mkdir -p "$STAGE"
-          cp client/desktop/src-tauri/target/release/synkro-desktop "$STAGE/"
-          ldd "$STAGE/synkro-desktop" | grep -E "libavcodec|libavutil|libswscale"
-          tar -C "$STAGE" -czf "${STAGE}/synkro-desktop-linux-x86_64.tar.gz" synkro-desktop
+          BUNDLE="${STAGE}/synkro-desktop-linux-x86_64"
+          rm -rf "$STAGE"
+          mkdir -p "$BUNDLE/lib"
+          cp client/desktop/src-tauri/target/release/synkro-desktop "$BUNDLE/synkro-desktop"
+          chmod 755 "$BUNDLE/synkro-desktop"
+          patchelf --set-rpath '$ORIGIN/lib' "$BUNDLE/synkro-desktop"
+          shopt -s nullglob
+          BUNDLED_COUNT=0
+          for so in "${FFMPEG_DIR}"/lib/lib*.so.*; do
+            if [[ -f "$so" && ! -L "$so" ]]; then
+              soname=$(readelf -d "$so" | sed -n 's/.*(SONAME).*Library soname: \[\(.*\)\].*/\1/p')
+              [[ -n "$soname" ]] || { echo "ERROR: Missing SONAME in $so" >&2; exit 1; }
+              cp "$so" "$BUNDLE/lib/$soname"
+              chmod 755 "$BUNDLE/lib/$soname"
+              patchelf --set-rpath '$ORIGIN' "$BUNDLE/lib/$soname"
+              BUNDLED_COUNT=$((BUNDLED_COUNT + 1))
+            fi
+          done
+          [[ "$BUNDLED_COUNT" -ge 3 ]] || { echo "ERROR: Expected bundled FFmpeg libraries, found $BUNDLED_COUNT" >&2; exit 1; }
+          cp "${FFMPEG_DIR}/LICENSE.txt" "$BUNDLE/FFMPEG_LGPL_LICENSE.txt"
+          tar -C "$STAGE" -czf "${STAGE}/synkro-desktop-linux-x86_64.tar.gz" synkro-desktop-linux-x86_64
+          VERIFY="${RUNNER_TEMP}/verify-linux-bundle"
+          rm -rf "$VERIFY" && mkdir -p "$VERIFY"
+          tar -C "$VERIFY" -xzf "${STAGE}/synkro-desktop-linux-x86_64.tar.gz"
+          BIN="$VERIFY/synkro-desktop-linux-x86_64/synkro-desktop"
+          EXPECTED_LIB="$VERIFY/synkro-desktop-linux-x86_64/lib/"
+          test -f "$VERIFY/synkro-desktop-linux-x86_64/FFMPEG_LGPL_LICENSE.txt"
+          readelf -d "$BIN" | grep -E '\(RUNPATH\)|\(RPATH\)' | grep -F '[$ORIGIN/lib]'
+          for bundled in "$EXPECTED_LIB"lib*.so.*; do
+            readelf -d "$bundled" | grep -E '\(RUNPATH\)|\(RPATH\)' | grep -F '[$ORIGIN]'
+          done
+          LDD_OUT=$(env -u LD_LIBRARY_PATH ldd "$BIN")
+          echo "$LDD_OUT"
+          if echo "$LDD_OUT" | grep -q "not found"; then
+            echo "ERROR: Unresolved shared libraries in Linux release bundle!" >&2
+            exit 1
+          fi
+          FFMPEG_LINES=$(echo "$LDD_OUT" | grep -E "libav|libsw")
+          echo "$FFMPEG_LINES" | grep -q "libavcodec"
+          echo "$FFMPEG_LINES" | grep -q "libavutil"
+          echo "$FFMPEG_LINES" | grep -q "libswscale"
+          while IFS= read -r line; do
+            if [[ "$line" != *"=> ${EXPECTED_LIB}"* ]]; then
+              echo "ERROR: FFmpeg library did not resolve from bundled lib/: $line" >&2
+              exit 1
+            fi
+          done <<< "$FFMPEG_LINES"
           (cd "$STAGE" && sha256sum synkro-desktop-linux-x86_64.tar.gz > SHA256SUMS-linux.txt)
 
       - name: Stage Windows release archive with LGPL-2.1 FFmpeg DLLs & License
