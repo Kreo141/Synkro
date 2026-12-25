@@ -92,6 +92,8 @@ class RemoteCommandEngine(
 
     private val jobs = ConcurrentHashMap<String, CommandJob>()
     private val activeHandles = ConcurrentHashMap<String, ActiveJobHandle>()
+    private val slotLock = Any()
+    private val reservedCommandIds = HashSet<String>()
 
     private val templates: List<TemplateDefinition> = listOf(
         TemplateDefinition(
@@ -361,31 +363,43 @@ class RemoteCommandEngine(
             }
         }
 
-        if (activeHandles.size >= maxConcurrentCommands) {
-            throw SynkroApiException(
-                httpStatus = HttpStatusCode.TooManyRequests,
-                code = ErrorCodes.RATE_LIMITED,
-                category = ErrorCategory.RATE_LIMIT,
-                message = "Maximum concurrent command limit ($maxConcurrentCommands) reached.",
-                retryable = true,
-                retryAfterMs = 2_000L,
-            )
+        val commandId = "cmd_${UUID.randomUUID().toString().replace("-", "").take(20)}"
+        synchronized(slotLock) {
+            if (reservedCommandIds.size >= maxConcurrentCommands) {
+                throw SynkroApiException(
+                    httpStatus = HttpStatusCode.TooManyRequests,
+                    code = ErrorCodes.RATE_LIMITED,
+                    category = ErrorCategory.RATE_LIMIT,
+                    message = "Maximum concurrent command limit ($maxConcurrentCommands) reached.",
+                    retryable = true,
+                    retryAfterMs = 2_000L,
+                )
+            }
+            reservedCommandIds.add(commandId)
         }
 
-        val commandId = "cmd_${UUID.randomUUID().toString().replace("-", "").take(20)}"
         val startedInstant = clock.instant()
         val startedAt = DateTimeFormatter.ISO_INSTANT.format(startedInstant)
 
-        recordAudit(
-            clientId = clientId,
-            action = "command.execute.${riskTier.name.lowercase()}",
-            targetSummary = auditSummary,
-            outcome = AuditOutcome.ALLOWED,
-        )
+        val handle = try {
+            recordAudit(
+                clientId = clientId,
+                action = "command.execute.${riskTier.name.lowercase()}",
+                targetSummary = auditSummary,
+                outcome = AuditOutcome.ALLOWED,
+            )
 
-        val process = processRunner.start(argv = argv, privilege = privilege)
-        val handle = ActiveJobHandle(commandId = commandId, process = process)
-        activeHandles[commandId] = handle
+            val process = processRunner.start(argv = argv, privilege = privilege)
+            ActiveJobHandle(commandId = commandId, process = process).also {
+                activeHandles[commandId] = it
+            }
+        } catch (t: Throwable) {
+            activeHandles.remove(commandId)
+            synchronized(slotLock) {
+                reservedCommandIds.remove(commandId)
+            }
+            throw t
+        }
 
         val initialJob = CommandJob(
             commandId = commandId,
@@ -541,6 +555,9 @@ class RemoteCommandEngine(
             runCatching { handle.process.destroyForcibly() }
         } finally {
             activeHandles.remove(handle.commandId)
+            synchronized(slotLock) {
+                reservedCommandIds.remove(handle.commandId)
+            }
         }
 
         val completedInstant = clock.instant()
@@ -601,16 +618,23 @@ class RemoteCommandEngine(
                 while (true) {
                     val read = stream.read(buf)
                     if (read <= 0) break
-                    val prevTotal = totalBytes.get()
-                    val remaining = (maxBytes - prevTotal).coerceAtLeast(0)
-                    if (remaining <= 0) {
-                        truncatedFlag.set(true)
-                        continue
+                    var toKeep = 0
+                    while (true) {
+                        val prevTotal = totalBytes.get()
+                        val remaining = (maxBytes - prevTotal).coerceAtLeast(0)
+                        if (remaining <= 0) {
+                            truncatedFlag.set(true)
+                            toKeep = 0
+                            break
+                        }
+                        val candidate = minOf(read, remaining)
+                        if (totalBytes.compareAndSet(prevTotal, prevTotal + candidate)) {
+                            toKeep = candidate
+                            break
+                        }
                     }
-                    val toKeep = minOf(read, remaining)
-                    val wasTruncated = toKeep < read
-                    if (wasTruncated) truncatedFlag.set(true)
-                    totalBytes.addAndGet(toKeep)
+                    if (toKeep == 0) continue
+                    if (toKeep < read) truncatedFlag.set(true)
                     buffer.write(buf, 0, toKeep)
 
                     if (emitWs) {

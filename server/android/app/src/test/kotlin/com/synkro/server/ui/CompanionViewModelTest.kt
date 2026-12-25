@@ -102,7 +102,7 @@ class CompanionViewModelTest {
         override suspend fun findByCurrentHash(tokenHashHex: String) = map.values.firstOrNull { it.currentTokenHashHex == tokenHashHex }
         override suspend fun findByPreviousHash(tokenHashHex: String) = map.values.firstOrNull { it.previousTokenHashHex == tokenHashHex }
         override suspend fun insert(record: RefreshTokenFamilyRecord) { map[record.familyId] = record }
-        override suspend fun rotate(familyId: String, newCurrentHashHex: String, previousHashHex: String, issuedAtEpochMs: Long, expiresAtEpochMs: Long) = Unit
+        override suspend fun rotate(familyId: String, newCurrentHashHex: String, previousHashHex: String, issuedAtEpochMs: Long, expiresAtEpochMs: Long): Boolean = true
         override suspend fun revokeFamily(familyId: String) { map.computeIfPresent(familyId) { _, r -> r.copy(revoked = true) } }
         override suspend fun revokeAllForClient(clientId: String) {
             map.keys.forEach { k -> map.computeIfPresent(k) { _, r -> if (r.clientId == clientId) r.copy(revoked = true) else r } }

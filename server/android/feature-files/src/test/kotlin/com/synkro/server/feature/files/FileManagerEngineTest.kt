@@ -9,6 +9,9 @@ import com.synkro.server.core.server.contract.MoveFileRequest
 import com.synkro.server.core.server.contract.StorageAccessMode
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -219,5 +222,112 @@ class FileManagerEngineTest {
         assertEquals("/Download/archive_moved.bin", moved.path)
         engine.deleteFile("primary_shared", "/Download/archive_moved.bin", recursive = false)
         assertFalse(File(rootDir, "Download/archive_moved.bin").exists())
+    }
+
+    @Test
+    fun recursiveDeleteDoesNotFollowNestedSymlinksAndOsRestrictionIsCaseInsensitive() = runTest {
+        val rootDir = tempFolder.newFolder("shared_root_3")
+        val externalDir = tempFolder.newFolder("external_keep")
+        val externalFile = File(externalDir, "preserve.txt").apply { writeText("MUST_SURVIVE") }
+        val stagingDir = tempFolder.newFolder("staging_3")
+
+        val nestedDir = File(rootDir, "Workspace/to_delete").apply { mkdirs() }
+        File(nestedDir, "local.txt").writeText("delete me")
+        Files.createSymbolicLink(File(nestedDir, "ext_link").toPath(), externalDir.toPath())
+        File(rootDir, "Android/data/com.example").mkdirs()
+
+        val engine = FileManagerEngine(
+            rootProvider = {
+                listOf(
+                    StorageRootDescriptor(
+                        rootId = "primary_shared",
+                        label = "Internal Shared Storage",
+                        baseDir = rootDir,
+                        accessMode = StorageAccessMode.ALL_FILES,
+                        writable = true,
+                        totalBytes = 10_000_000L,
+                        freeBytes = 5_000_000L,
+                        restrictedPaths = listOf("/Android/data", "/Android/obb"),
+                    ),
+                )
+            },
+            stagingDir = stagingDir,
+            ownerSwitches = InMemoryOwnerMasterSwitchesStore(OwnerSwitchesSnapshot(filesRead = true, filesWrite = true)),
+        )
+
+        // QA-003: Recursive delete must unlink nested symlink without deleting symlink target contents.
+        engine.deleteFile("primary_shared", "/Workspace/to_delete", recursive = true)
+        assertFalse(nestedDir.exists())
+        assertTrue("External symlink target must not be deleted", externalFile.exists())
+        assertEquals("MUST_SURVIVE", externalFile.readText())
+
+        // QA-004: Case-insensitive OS-restricted path check.
+        for (variant in listOf("/android/data", "/ANDROID/DATA/com.example", "/android/OBB")) {
+            try {
+                engine.statFile("primary_shared", variant, computeSha256 = false)
+                fail("Expected PATH_RESTRICTED_BY_OS for $variant")
+            } catch (ex: SynkroApiException) {
+                assertEquals(HttpStatusCode.Forbidden, ex.httpStatus)
+                assertEquals(ErrorCodes.PATH_RESTRICTED_BY_OS, ex.code)
+            }
+        }
+    }
+
+    @Test
+    fun concurrentUploadChunksAtSameOffsetIsolateTempFilesAndReturn409ForLoser() = runTest {
+        val rootDir = tempFolder.newFolder("shared_root_4")
+        val stagingDir = tempFolder.newFolder("staging_4")
+        val chunk = ByteArray(16 * 1024) { (it % 251).toByte() }
+        val fullSha = sha256Hex(chunk)
+
+        val engine = FileManagerEngine(
+            rootProvider = {
+                listOf(
+                    StorageRootDescriptor(
+                        rootId = "primary_shared",
+                        label = "Internal Shared Storage",
+                        baseDir = rootDir,
+                        accessMode = StorageAccessMode.ALL_FILES,
+                        writable = true,
+                        totalBytes = 10_000_000L,
+                        freeBytes = 5_000_000L,
+                        restrictedPaths = emptyList(),
+                    ),
+                )
+            },
+            stagingDir = stagingDir,
+            ownerSwitches = InMemoryOwnerMasterSwitchesStore(OwnerSwitchesSnapshot(filesRead = true, filesWrite = true)),
+        )
+
+        val session = engine.initUpload(
+            InitUploadRequest(
+                rootId = "primary_shared",
+                path = "/concurrent.bin",
+                totalSize = chunk.size.toLong(),
+                sha256 = fullSha,
+                overwrite = true,
+            ),
+        )
+
+        val results = listOf(
+            async(Dispatchers.IO) {
+                runCatching {
+                    engine.uploadChunk(session.uploadId, 0L, fullSha, ByteArrayInputStream(chunk))
+                }
+            },
+            async(Dispatchers.IO) {
+                runCatching {
+                    engine.uploadChunk(session.uploadId, 0L, fullSha, ByteArrayInputStream(chunk))
+                }
+            },
+        ).awaitAll()
+
+        assertEquals(1, results.count { it.isSuccess })
+        val failure = results.single { it.isFailure }.exceptionOrNull() as SynkroApiException
+        assertEquals(HttpStatusCode.Conflict, failure.httpStatus)
+        assertEquals(ErrorCodes.UPLOAD_OFFSET_MISMATCH, failure.code)
+
+        val completed = engine.completeUpload(session.uploadId)
+        assertEquals(fullSha, completed.verifiedSha256)
     }
 }

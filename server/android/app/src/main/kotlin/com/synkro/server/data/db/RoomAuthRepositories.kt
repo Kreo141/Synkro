@@ -77,15 +77,13 @@ class RoomRefreshTokenRepository @Inject constructor(
         previousHashHex: String,
         issuedAtEpochMs: Long,
         expiresAtEpochMs: Long,
-    ) {
-        dao.rotate(
-            familyId = familyId,
-            newCurrentHashHex = newCurrentHashHex,
-            previousHashHex = previousHashHex,
-            issuedAtEpochMs = issuedAtEpochMs,
-            expiresAtEpochMs = expiresAtEpochMs,
-        )
-    }
+    ): Boolean = dao.rotate(
+        familyId = familyId,
+        newCurrentHashHex = newCurrentHashHex,
+        previousHashHex = previousHashHex,
+        issuedAtEpochMs = issuedAtEpochMs,
+        expiresAtEpochMs = expiresAtEpochMs,
+    ) > 0
 
     override suspend fun revokeFamily(familyId: String) {
         dao.revokeFamily(familyId)

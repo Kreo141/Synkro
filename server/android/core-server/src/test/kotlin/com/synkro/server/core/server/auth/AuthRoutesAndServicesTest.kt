@@ -333,4 +333,43 @@ class AuthRoutesAndServicesTest {
         assertFalse(sanitized.contains("eyJ.abc.def"))
         assertTrue(sanitized.contains("[REDACTED]"))
     }
+
+    @Test
+    fun `concurrent refresh token rotation allows only one winner and revokes family on replay`() = testApplication {
+        val harness = createTestServerHarness()
+        val clientKey = TestEd25519KeyPair()
+        val window = harness.pairingService.openPairingWindow()
+        val paired = harness.pairingService.completePairing(
+            PairRequest(window.pairingCode, "ako-pc", ClientOs.LINUX, clientKey.publicKeyB64Url),
+        )
+
+        val req = TokenRefreshRequest(clientId = paired.clientId, refreshToken = paired.refreshToken)
+        val outcomes = kotlinx.coroutines.coroutineScope {
+            listOf(
+                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { harness.tokenService.rotateRefreshToken(req) }
+                },
+                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching { harness.tokenService.rotateRefreshToken(req) }
+                },
+            ).let { listOf(it[0].await(), it[1].await()) }
+        }
+
+        assertEquals(1, outcomes.count { it.isSuccess })
+        val loser = outcomes.single { it.isFailure }.exceptionOrNull()
+            as com.synkro.server.core.server.http.SynkroApiException
+        assertEquals(HttpStatusCode.Unauthorized, loser.httpStatus)
+        assertEquals(ErrorCodes.REFRESH_TOKEN_REVOKED, loser.code)
+
+        // Family was revoked by the concurrent replay, so even the winner's new refresh token is rejected.
+        val winner = outcomes.single { it.isSuccess }.getOrThrow()
+        val postReplay = runCatching {
+            harness.tokenService.rotateRefreshToken(
+                TokenRefreshRequest(clientId = paired.clientId, refreshToken = winner.refreshToken),
+            )
+        }
+        assertTrue(postReplay.isFailure)
+        val postErr = postReplay.exceptionOrNull() as com.synkro.server.core.server.http.SynkroApiException
+        assertEquals(ErrorCodes.REFRESH_TOKEN_REVOKED, postErr.code)
+    }
 }

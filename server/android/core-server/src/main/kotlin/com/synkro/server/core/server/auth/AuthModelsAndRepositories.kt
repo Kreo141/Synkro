@@ -79,13 +79,18 @@ interface RefreshTokenRepository {
     suspend fun findByCurrentHash(tokenHashHex: String): RefreshTokenFamilyRecord?
     suspend fun findByPreviousHash(tokenHashHex: String): RefreshTokenFamilyRecord?
     suspend fun insert(record: RefreshTokenFamilyRecord)
+    /**
+     * Atomically rotates the refresh token family only if [previousHashHex] still matches the
+     * current token hash and the family has not been revoked. Returns `true` if rotated, `false`
+     * if a concurrent rotation or revocation won the race.
+     */
     suspend fun rotate(
         familyId: String,
         newCurrentHashHex: String,
         previousHashHex: String,
         issuedAtEpochMs: Long,
         expiresAtEpochMs: Long,
-    )
+    ): Boolean
     suspend fun revokeFamily(familyId: String)
     suspend fun revokeAllForClient(clientId: String)
 }

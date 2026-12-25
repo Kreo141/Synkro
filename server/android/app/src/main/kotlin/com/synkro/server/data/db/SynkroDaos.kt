@@ -42,6 +42,8 @@ interface RefreshTokenFamilyDao {
             issued_at_epoch_ms = :issuedAtEpochMs,
             expires_at_epoch_ms = :expiresAtEpochMs
         WHERE family_id = :familyId
+          AND current_token_hash_hex = :previousHashHex
+          AND revoked = 0
         """,
     )
     suspend fun rotate(
@@ -50,7 +52,7 @@ interface RefreshTokenFamilyDao {
         previousHashHex: String,
         issuedAtEpochMs: Long,
         expiresAtEpochMs: Long,
-    )
+    ): Int
 
     @Query("UPDATE refresh_token_families SET revoked = 1 WHERE family_id = :familyId")
     suspend fun revokeFamily(familyId: String)

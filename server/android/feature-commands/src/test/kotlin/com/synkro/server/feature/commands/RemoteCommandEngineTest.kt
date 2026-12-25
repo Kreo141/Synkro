@@ -18,7 +18,10 @@ import com.synkro.server.core.server.contract.ExecuteCommandRequest
 import com.synkro.server.core.server.contract.SynkroJson
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -241,6 +244,66 @@ class RemoteCommandEngineTest {
             assertEquals(CommandJobStatus.CANCELED, completedEvts[0].status)
         } finally {
             collectorJob.cancel()
+        }
+    }
+
+    @Test
+    fun concurrentCommandSlotLimitAndMaxOutputBytesAreStrictlyEnforced() = runTest {
+        val switches = InMemoryOwnerMasterSwitchesStore(
+            OwnerSwitchesSnapshot(commandsReadonly = true),
+        )
+        val shizuku = FakeShizuku(ShizukuState(binderActive = true, authorized = true))
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(2)
+
+        val engine = RemoteCommandEngine(
+            processRunner = { _, _ ->
+                object : RunningCommandProcess {
+                    override val stdout: InputStream = ByteArrayInputStream("A".repeat(400).toByteArray())
+                    override val stderr: InputStream = ByteArrayInputStream("B".repeat(400).toByteArray())
+                    override fun waitForExit(timeoutMs: Long): Int {
+                        started.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                        return 0
+                    }
+                    override fun destroyForcibly() {
+                        release.countDown()
+                    }
+                }
+            },
+            ownerSwitches = switches,
+            shizukuStateManager = shizuku,
+            eventBus = InMemorySynkroEventBus(),
+            maxConcurrentCommands = 2,
+        )
+
+        val jobs = (1..4).map {
+            async(Dispatchers.IO) {
+                runCatching {
+                    engine.executeCommand(
+                        "cli_1",
+                        ExecuteCommandRequest(
+                            mode = CommandExecutionMode.TEMPLATE,
+                            templateId = "getprop_list",
+                            maxOutputBytes = 256,
+                            streamOutput = false,
+                        ),
+                    )
+                }
+            }
+        }
+        assertTrue("Expected 2 slots to start", started.await(5, TimeUnit.SECONDS))
+        release.countDown()
+        val outcomes = jobs.awaitAll()
+
+        val succeeded = outcomes.mapNotNull { it.getOrNull() }
+        val rejected = outcomes.mapNotNull { it.exceptionOrNull() as? SynkroApiException }
+        assertTrue("Expected at least 1 rate-limited command", rejected.isNotEmpty())
+        assertTrue(rejected.all { it.httpStatus == HttpStatusCode.TooManyRequests && it.code == ErrorCodes.RATE_LIMITED })
+        for (job in succeeded) {
+            val totalLen = (job.stdout?.length ?: 0) + (job.stderr?.length ?: 0)
+            assertTrue("Total captured output ($totalLen) must not exceed maxOutputBytes (256)", totalLen <= 256)
+            assertTrue(job.truncated)
         }
     }
 }

@@ -110,15 +110,22 @@ class InMemoryRefreshTokenRepository : RefreshTokenRepository {
         previousHashHex: String,
         issuedAtEpochMs: Long,
         expiresAtEpochMs: Long,
-    ) {
+    ): Boolean {
+        var rotated = false
         families.computeIfPresent(familyId) { _, existing ->
-            existing.copy(
-                currentTokenHashHex = newCurrentHashHex,
-                previousTokenHashHex = previousHashHex,
-                issuedAtEpochMs = issuedAtEpochMs,
-                expiresAtEpochMs = expiresAtEpochMs,
-            )
+            if (!existing.revoked && existing.currentTokenHashHex == previousHashHex) {
+                rotated = true
+                existing.copy(
+                    currentTokenHashHex = newCurrentHashHex,
+                    previousTokenHashHex = previousHashHex,
+                    issuedAtEpochMs = issuedAtEpochMs,
+                    expiresAtEpochMs = expiresAtEpochMs,
+                )
+            } else {
+                existing
+            }
         }
+        return rotated
     }
 
     override suspend fun revokeFamily(familyId: String) {

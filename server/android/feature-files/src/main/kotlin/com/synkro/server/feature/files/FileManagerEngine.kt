@@ -28,12 +28,17 @@ import kotlinx.serialization.json.buildJsonObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.URLConnection
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Duration
@@ -233,7 +238,7 @@ class FileManagerEngine(
                     retryable = false,
                 )
             }
-            if (!dst.deleteRecursively()) {
+            if (!deletePathRecursivelyNoFollow(dst)) {
                 throw SynkroApiException(
                     httpStatus = HttpStatusCode.InternalServerError,
                     code = ErrorCodes.INTERNAL_ERROR,
@@ -288,7 +293,7 @@ class FileManagerEngine(
                 )
             }
         }
-        val deleted = if (recursive) target.deleteRecursively() else target.delete()
+        val deleted = if (recursive) deletePathRecursivelyNoFollow(target) else target.delete()
         if (!deleted) {
             throw SynkroApiException(
                 httpStatus = HttpStatusCode.InternalServerError,
@@ -440,7 +445,8 @@ class FileManagerEngine(
             }
         }
 
-        val tempChunk = File(stagingDir, "$uploadId.chunk.tmp")
+        stagingDir.mkdirs()
+        val tempChunk = File.createTempFile("$uploadId-", ".chunk.tmp", stagingDir)
         var chunkBytes = 0L
         val digest = MessageDigest.getInstance("SHA-256")
         try {
@@ -685,12 +691,15 @@ class FileManagerEngine(
         return if (segments.isEmpty()) "/" else "/" + segments.joinToString("/")
     }
 
-    private fun assertNotOsRestricted(root: StorageRootDescriptor, normalizedPath: String) {
-        val isRestricted = root.restrictedPaths.any { prefix ->
+    private fun isOsRestrictedPath(root: StorageRootDescriptor, normalizedPath: String): Boolean =
+        root.restrictedPaths.any { prefix ->
             val cleanPrefix = prefix.trimEnd('/')
-            normalizedPath == cleanPrefix || normalizedPath.startsWith("$cleanPrefix/")
+            normalizedPath.equals(cleanPrefix, ignoreCase = true) ||
+                normalizedPath.startsWith("$cleanPrefix/", ignoreCase = true)
         }
-        if (isRestricted) {
+
+    private fun assertNotOsRestricted(root: StorageRootDescriptor, normalizedPath: String) {
+        if (isOsRestrictedPath(root, normalizedPath)) {
             throw SynkroApiException(
                 httpStatus = HttpStatusCode.Forbidden,
                 code = ErrorCodes.PATH_RESTRICTED_BY_OS,
@@ -700,6 +709,35 @@ class FileManagerEngine(
                 remediation = "Android 11–15 blocks app access to /Android/data and /Android/obb on non-rooted devices.",
             )
         }
+    }
+
+    /**
+     * Recursively deletes a file or directory without following symbolic links, preventing
+     * nested directory symlinks from deleting targets outside the deleted subtree.
+     */
+    private fun deletePathRecursivelyNoFollow(target: File): Boolean {
+        val rootPath = target.toPath()
+        if (!Files.exists(rootPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            return true
+        }
+        return runCatching {
+            Files.walkFileTree(
+                rootPath,
+                object : SimpleFileVisitor<Path>() {
+                    override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                        Files.deleteIfExists(file)
+                        return FileVisitResult.CONTINUE
+                    }
+
+                    override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                        if (exc != null) throw exc
+                        Files.deleteIfExists(dir)
+                        return FileVisitResult.CONTINUE
+                    }
+                },
+            )
+            !Files.exists(rootPath, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+        }.getOrDefault(false)
     }
 
     private fun resolveSafeFile(
@@ -743,10 +781,7 @@ class FileManagerEngine(
             file.isDirectory -> FileEntryType.DIRECTORY
             else -> FileEntryType.FILE
         }
-        val osRestricted = root.restrictedPaths.any { prefix ->
-            val cleanPrefix = prefix.trimEnd('/')
-            normalizedPath == cleanPrefix || normalizedPath.startsWith("$cleanPrefix/")
-        }
+        val osRestricted = isOsRestrictedPath(root, normalizedPath)
         val modifiedAt = DateTimeFormatter.ISO_INSTANT.format(
             Instant.ofEpochMilli(file.lastModified().coerceAtLeast(0L)),
         )

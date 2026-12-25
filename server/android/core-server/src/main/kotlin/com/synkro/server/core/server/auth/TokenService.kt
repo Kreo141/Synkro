@@ -7,6 +7,8 @@ import com.synkro.server.core.server.contract.TokenRefreshRequest
 import com.synkro.server.core.server.contract.TokenRefreshResponse
 import com.synkro.server.core.server.http.SynkroApiException
 import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -32,6 +34,7 @@ class TokenService(
     private val refreshTokenTtlMs: Long = DEFAULT_REFRESH_TOKEN_TTL_MS,
 ) {
     private val json = SynkroJson.instance
+    private val rotationMutex = Mutex()
 
     @Serializable
     private data class JwtHeader(
@@ -131,7 +134,7 @@ class TokenService(
     suspend fun rotateRefreshToken(
         request: TokenRefreshRequest,
         sourceIp: String? = null,
-    ): TokenRefreshResponse {
+    ): TokenRefreshResponse = rotationMutex.withLock {
         val nowMs = clock.millis()
         val tokenHash = AuthCrypto.sha256Hex(request.refreshToken)
 
@@ -185,13 +188,26 @@ class TokenService(
 
         val nextRefreshToken = generateOpaqueRefreshToken()
         val nextHash = AuthCrypto.sha256Hex(nextRefreshToken)
-        refreshTokenRepository.rotate(
+        val rotated = refreshTokenRepository.rotate(
             familyId = family.familyId,
             newCurrentHashHex = nextHash,
             previousHashHex = tokenHash,
             issuedAtEpochMs = nowMs,
             expiresAtEpochMs = nowMs + refreshTokenTtlMs,
         )
+        if (!rotated) {
+            refreshTokenRepository.revokeFamily(family.familyId)
+            recordAudit(
+                nowMs = nowMs,
+                clientId = client.clientId,
+                clientName = client.clientName,
+                sourceIp = sourceIp,
+                action = "auth.token.reuse_detected",
+                targetSummary = "family=${family.familyId} revoked due to concurrent refresh token rotation",
+                outcome = AuditOutcome.DENIED,
+            )
+            throw refreshTokenRevoked("Refresh token reuse detected; token family has been revoked.")
+        }
 
         val nextAccessToken = mintAccessToken(client, nowMs)
         pairedClientRepository.updateLastSeen(client.clientId, nowMs)
@@ -205,7 +221,7 @@ class TokenService(
             outcome = AuditOutcome.ALLOWED,
         )
 
-        return TokenRefreshResponse(
+        TokenRefreshResponse(
             accessToken = nextAccessToken,
             refreshToken = nextRefreshToken,
             expiresInSeconds = accessTokenTtlSeconds,
