@@ -26,6 +26,7 @@ import io.ktor.http.contentType
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.testing.testApplication
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -346,10 +347,10 @@ class AuthRoutesAndServicesTest {
         val req = TokenRefreshRequest(clientId = paired.clientId, refreshToken = paired.refreshToken)
         val outcomes = kotlinx.coroutines.coroutineScope {
             listOf(
-                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                async(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { harness.tokenService.rotateRefreshToken(req) }
                 },
-                kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) {
+                async(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { harness.tokenService.rotateRefreshToken(req) }
                 },
             ).let { listOf(it[0].await(), it[1].await()) }
